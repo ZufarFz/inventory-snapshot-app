@@ -10,6 +10,32 @@ interface ReportTabProps {
   refreshToken: number;
 }
 
+type FontSizePreset = 'small' | 'medium' | 'large';
+
+const FONT_PRESETS: Record<
+  FontSizePreset,
+  { label: string; titleSize: string; metaSize: string; tableSize: string }
+> = {
+  small: {
+    label: 'Small',
+    titleSize: 'text-[13px]',
+    metaSize: 'text-[10px]',
+    tableSize: 'text-[10px]',
+  },
+  medium: {
+    label: 'Medium',
+    titleSize: 'text-[15px]',
+    metaSize: 'text-[11px]',
+    tableSize: 'text-[12px]',
+  },
+  large: {
+    label: 'Large',
+    titleSize: 'text-[17px]',
+    metaSize: 'text-[12px]',
+    tableSize: 'text-[14px]',
+  },
+};
+
 function formatPrintDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
@@ -40,6 +66,12 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
     kelompok: '',
   });
 
+  // Debounced autocomplete for Tanggal File
+  const [dateSuggestions, setDateSuggestions] = useState<string[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [searchingDates, setSearchingDates] = useState(false);
+
+  const [fontPreset, setFontPreset] = useState<FontSizePreset>('medium');
   const [report, setReport] = useState<GenreReportResult | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -51,9 +83,9 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
       setOptions(filterOpts);
       setGroups(genreRes.groups);
 
+      // Default Tanggal File remains blank; auto-select Branch if only 1 exists
       setFilter((prev) => ({
         ...prev,
-        fileDateTag: prev.fileDateTag || filterOpts.fileDateTags[0] || '',
         branchName:
           prev.branchName ||
           (filterOpts.branchNames.length === 1 ? filterOpts.branchNames[0] : ''),
@@ -61,12 +93,32 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
     });
   }, [refreshToken]);
 
+  // Debounce query when user stops typing Tanggal File (350ms)
+  useEffect(() => {
+    if (!showSuggestions) return;
+    const timer = setTimeout(async () => {
+      setSearchingDates(true);
+      try {
+        const list = await window.electronAPI.searchFileDateTags(filter.fileDateTag);
+        setDateSuggestions(list);
+      } finally {
+        setSearchingDates(false);
+      }
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [filter.fileDateTag, showSuggestions, refreshToken]);
+
   const handleGo = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!filter.fileDateTag) return;
+    if (!filter.fileDateTag.trim()) return;
+    setShowSuggestions(false);
     setLoading(true);
     try {
-      const res = await window.electronAPI.getGenreReport(filter);
+      const res = await window.electronAPI.getGenreReport({
+        ...filter,
+        fileDateTag: filter.fileDateTag.trim(),
+      });
       setReport(res);
     } finally {
       setLoading(false);
@@ -76,6 +128,8 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
   const handlePrint = () => {
     window.print();
   };
+
+  const fontCfg = FONT_PRESETS[fontPreset];
 
   const filterForm = (
     <form
@@ -88,26 +142,51 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
       </div>
 
       <div className="space-y-3">
-        <div>
+        <div className="relative">
           <label className="mb-1 block text-xs font-medium text-slate-600">
-            Tanggal File (tanpa prefix) <span className="text-rose-600">*</span>
+            Tanggal File <span className="text-rose-600">*</span>
           </label>
-          <select
+          <input
+            type="text"
             required
+            placeholder="Ketik tanggal (mis. 20261210)..."
             value={filter.fileDateTag}
-            onChange={(e) => setFilter({ ...filter, fileDateTag: e.target.value })}
+            onFocus={() => setShowSuggestions(true)}
+            onBlur={() => {
+              setTimeout(() => setShowSuggestions(false), 180);
+            }}
+            onChange={(e) => {
+              setFilter({ ...filter, fileDateTag: e.target.value });
+              setShowSuggestions(true);
+            }}
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-          >
-            {options.fileDateTags.length === 0 ? (
-              <option value="">Belum ada file snapshot</option>
-            ) : (
-              options.fileDateTags.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))
-            )}
-          </select>
+          />
+          {showSuggestions && (
+            <div className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
+              {searchingDates ? (
+                <div className="px-3 py-2 text-xs text-slate-500">Mencari tanggal...</div>
+              ) : dateSuggestions.length === 0 ? (
+                <div className="px-3 py-2 text-xs text-slate-500">
+                  Tidak ada tanggal file yang cocok.
+                </div>
+              ) : (
+                dateSuggestions.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setFilter({ ...filter, fileDateTag: tag });
+                      setShowSuggestions(false);
+                    }}
+                    className="block w-full px-3 py-1.5 text-left font-mono text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    {tag}
+                  </button>
+                ))
+              )}
+            </div>
+          )}
         </div>
 
         <div>
@@ -160,15 +239,36 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
         </div>
       </div>
 
-      <div className="flex flex-col gap-2 pt-2">
+      <div className="space-y-2.5 pt-2">
         <button
           type="submit"
-          disabled={loading || !filter.fileDateTag}
+          disabled={loading || !filter.fileDateTag.trim()}
           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
         >
           <Play className="h-4 w-4" />
           {loading ? 'Memproses...' : 'Go'}
         </button>
+
+        {/* Font Size Presets */}
+        <div>
+          <div className="mb-1 text-[11px] font-medium text-slate-500">Ukuran Font Struk POS</div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(['small', 'medium', 'large'] as FontSizePreset[]).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setFontPreset(preset)}
+                className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
+                  fontPreset === preset
+                    ? 'border-blue-600 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {FONT_PRESETS[preset].label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {report && (
           <button
@@ -185,7 +285,6 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
     </form>
   );
 
-  // Initial state before clicking Go: centered filter box only
   if (!report) {
     return (
       <div className="no-print flex justify-center py-6">
@@ -194,10 +293,9 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
     );
   }
 
-  // After Go: Left = sticky filter panel, Right = POS receipt preview
   return (
     <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-      <div className="no-print w-full shrink-0 lg:w-80 lg:sticky lg:top-4">{filterForm}</div>
+      <div className="no-print w-full shrink-0 lg:sticky lg:top-0 lg:w-80">{filterForm}</div>
 
       <div className="flex flex-1 justify-center lg:justify-start lg:pl-8">
         {report.groups.length === 0 ? (
@@ -207,11 +305,13 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
         ) : (
           <div
             id="pos-receipt-print"
-            className="w-full max-w-[340px] border border-dashed border-black bg-white p-3 font-mono text-[11px] text-black"
+            className={`w-full max-w-[360px] border border-dashed border-black bg-white p-3 font-mono text-black ${fontCfg.tableSize}`}
           >
             <div className="mb-2 text-center leading-snug">
-              <div className="text-[14px] font-bold tracking-wider">INVENTORY REPORT</div>
-              <div className="mt-1 space-y-0.5 text-[10px]">
+              <div className={`font-bold tracking-wider ${fontCfg.titleSize}`}>
+                INVENTORY REPORT
+              </div>
+              <div className={`mt-1 space-y-0.5 ${fontCfg.metaSize}`}>
                 <div>Cabang: {report.branchLabel}</div>
                 <div>Stock Date: {report.stockDateLabel}</div>
                 <div>Print Date: {formatPrintDate(report.generatedAt)}</div>
@@ -224,7 +324,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
               {report.groups.map((grp) => (
                 <table
                   key={grp.kelompok}
-                  className="w-full table-fixed border-collapse border border-black text-[10px]"
+                  className={`w-full table-fixed border-collapse border border-black ${fontCfg.tableSize}`}
                 >
                   <colgroup>
                     <col style={{ width: '44%' }} />
@@ -285,7 +385,9 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
             {report.groups.length > 1 && (
               <>
                 <div className="my-2 border-t border-dashed border-black" />
-                <table className="w-full table-fixed border-collapse border border-black text-[10px] font-bold">
+                <table
+                  className={`w-full table-fixed border-collapse border border-black font-bold ${fontCfg.tableSize}`}
+                >
                   <colgroup>
                     <col style={{ width: '44%' }} />
                     <col style={{ width: '16%' }} />

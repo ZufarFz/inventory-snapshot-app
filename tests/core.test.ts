@@ -165,12 +165,15 @@ describe('Snapshot Stok Harian Core', () => {
     const settings = getDefaultSettings();
     settings.backup.backupFolder = backupDir;
     settings.backup.autoBackupEnabled = true;
+    settings.backup.scheduleTime = '00:00';
     expect(isAutoBackupDue(settings)).toBe(true);
 
     const backupRes = runManualBackup(db, settings);
     expect(fs.existsSync(backupRes.backupFile.filePath)).toBe(true);
     expect(listBackupFiles(backupDir)).toHaveLength(1);
     expect(isAutoBackupDue(backupRes.updatedSettings)).toBe(false);
+
+    expect(db.searchFileDateTags('202612')).toEqual(['20261202', '20261201']);
 
     db.close();
   });

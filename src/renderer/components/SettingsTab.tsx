@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
   Database,
   DownloadCloud,
   FolderOpen,
@@ -7,8 +10,8 @@ import {
   HardDrive,
   RefreshCw,
   Save,
-  ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -24,6 +27,21 @@ interface SettingsTabProps {
   refreshToken: number;
 }
 
+const WEEKDAYS = [
+  { day: 1, label: 'Sen' },
+  { day: 2, label: 'Sel' },
+  { day: 3, label: 'Rab' },
+  { day: 4, label: 'Kam' },
+  { day: 5, label: 'Jum' },
+  { day: 6, label: 'Sab' },
+  { day: 0, label: 'Min' },
+];
+
+function dateKey(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
   onSaveSettings,
@@ -36,6 +54,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusEvent>({ status: 'idle' });
   const [runningBackup, setRunningBackup] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Calendar modal state
+  const [showCalendar, setShowCalendar] = useState(false);
+  const [calMonth, setCalMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
 
   useEffect(() => {
     setDraft(settings);
@@ -93,6 +118,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     }
   };
 
+  const toggleDayOfWeek = (day: number) => {
+    const current = draft.backup.scheduleDaysOfWeek ?? [];
+    const nextDays = current.includes(day)
+      ? current.filter((d) => d !== day)
+      : [...current, day];
+    setDraft({
+      ...draft,
+      backup: { ...draft.backup, scheduleDaysOfWeek: nextDays },
+    });
+  };
+
   const handleSaveBackupConfig = async () => {
     await onSaveSettings(draft);
     setNotice('Pengaturan backup berhasil disimpan.');
@@ -114,6 +150,95 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     }
   };
 
+  // Build calendar grid & scheduled markers
+  const renderCalendarDays = () => {
+    const year = calMonth.getFullYear();
+    const month = calMonth.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    // Monday=0 .. Sunday=6
+    const startOffset = (firstDay.getDay() + 6) % 7;
+
+    const today = new Date();
+    const todayKey = dateKey(today);
+    const lastBackupKey = draft.backup.lastBackupAt
+      ? dateKey(new Date(draft.backup.lastBackupAt))
+      : null;
+
+    const scheduledKeys = new Set<string>();
+    if (draft.backup.autoBackupEnabled) {
+      const daysOfWeek = draft.backup.scheduleDaysOfWeek ?? [];
+      if (daysOfWeek.length > 0) {
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dt = new Date(year, month, d);
+          if (dt >= new Date(today.getFullYear(), today.getMonth(), today.getDate()) && daysOfWeek.includes(dt.getDay())) {
+            scheduledKeys.add(dateKey(dt));
+          }
+        }
+      } else {
+        const step = Math.max(1, draft.backup.intervalDays);
+        const anchor = draft.backup.lastBackupAt
+          ? new Date(draft.backup.lastBackupAt)
+          : today;
+        let cursor = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
+        if (draft.backup.lastBackupAt) {
+          cursor.setDate(cursor.getDate() + step);
+        }
+        const monthEnd = new Date(year, month, daysInMonth);
+        let guard = 0;
+        while (cursor <= monthEnd && guard < 400) {
+          if (cursor.getFullYear() === year && cursor.getMonth() === month) {
+            scheduledKeys.add(dateKey(cursor));
+          }
+          cursor.setDate(cursor.getDate() + step);
+          guard++;
+        }
+      }
+    }
+
+    const cells: React.ReactNode[] = [];
+    for (let i = 0; i < startOffset; i++) {
+      cells.push(<div key={`empty-${i}`} className="h-9" />);
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dt = new Date(year, month, d);
+      const key = dateKey(dt);
+      const isLastBackup = lastBackupKey === key;
+      const isScheduled = scheduledKeys.has(key);
+      const isToday = todayKey === key;
+
+      let cellClass = 'text-slate-700 hover:bg-slate-100';
+      if (isLastBackup) {
+        cellClass = 'bg-emerald-600 font-bold text-white';
+      } else if (isScheduled) {
+        cellClass = 'bg-blue-100 font-semibold text-blue-800 ring-1 ring-blue-300';
+      } else if (isToday) {
+        cellClass = 'bg-amber-100 font-semibold text-amber-900 ring-1 ring-amber-300';
+      }
+
+      cells.push(
+        <div
+          key={key}
+          title={
+            isLastBackup
+              ? 'Backup Terakhir'
+              : isScheduled
+                ? `Jadwal Auto-Backup (${draft.backup.scheduleTime || '21:00'})`
+                : isToday
+                  ? 'Hari Ini'
+                  : undefined
+          }
+          className={`flex h-9 items-center justify-center rounded-lg text-xs ${cellClass}`}
+        >
+          {d}
+        </div>,
+      );
+    }
+
+    return cells;
+  };
+
   return (
     <div className="space-y-4">
       {notice && (
@@ -122,7 +247,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
       )}
 
-      {/* Database & Watch Folder */}
+      {/* Database & Auto-Update */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
           <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
@@ -134,11 +259,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <p className="text-xs text-slate-500">Penyimpanan lokal per cabang (WAL mode)</p>
             </div>
           </div>
+
           {dbInfo && (
             <dl className="space-y-1.5 text-sm">
               <div className="flex justify-between gap-2">
                 <dt className="text-slate-500">Lokasi File DB:</dt>
-                <dd className="font-mono text-xs text-slate-800 text-right break-all">{dbInfo.dbPath}</dd>
+                <dd className="text-right font-mono text-xs text-slate-800 break-all">{dbInfo.dbPath}</dd>
               </div>
               <div className="flex justify-between">
                 <dt className="text-slate-500">Ukuran Database:</dt>
@@ -153,12 +279,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <dd className="font-medium text-slate-900">{dbInfo.totalSnapshotRows.toLocaleString('id-ID')}</dd>
               </div>
               <div className="flex justify-between">
-                <dt className="text-slate-500">Versi Skema (user_version):</dt>
+                <dt className="text-slate-500">Versi Skema:</dt>
                 <dd className="font-medium text-slate-900">v{dbInfo.schemaVersion}</dd>
               </div>
             </dl>
           )}
-          <div className="pt-2 flex flex-wrap gap-2">
+
+          <div className="flex flex-wrap gap-2 pt-1">
             <button
               type="button"
               onClick={() => window.electronAPI.openDataFolder()}
@@ -176,6 +303,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               Tambah Folder Pantauan
             </button>
           </div>
+
           {draft.watchFolders.length > 0 && (
             <div className="space-y-1">
               <p className="text-xs font-medium text-slate-500">Folder Pantauan Aktif:</p>
@@ -211,16 +339,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <p className="text-xs text-slate-500">Pembaruan otomatis via GitHub Releases</p>
             </div>
           </div>
+
           <p className="text-sm text-slate-600">
             Versi Aplikasi Saat Ini: <span className="font-semibold text-slate-900">v{appVersion}</span>
           </p>
-          <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
-            <div className="flex items-center gap-1.5 font-medium text-slate-800">
-              <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              Folder <span className="font-mono">data\</span> aman & tidak tertimpa saat update.
+
+          {updateStatus.message && (
+            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+              {updateStatus.message}
             </div>
-            {updateStatus.message && <p className="mt-1.5 text-slate-600">{updateStatus.message}</p>}
-          </div>
+          )}
+
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -253,10 +382,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Backup Database</h2>
-              <p className="text-xs text-slate-500">Backup manual 1-klik & jadwal otomatis berkala</p>
+              <p className="text-xs text-slate-500">Backup manual 1-klik, jadwal spesifik & background service</p>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCalendar(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Calendar className="h-4 w-4" />
+              Kalender Backup
+            </button>
             <button
               type="button"
               onClick={handlePickBackupFolder}
@@ -286,7 +423,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           )}
         </p>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <label className="flex items-center gap-2 text-sm text-slate-700">
             <input
               type="checkbox"
@@ -299,11 +436,28 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               }
               className="h-4 w-4 rounded border-slate-300"
             />
-            Aktifkan Auto-Backup Terjadwal
+            Aktifkan Auto-Backup
           </label>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">Interval Auto-Backup (Hari)</label>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Jam Backup</label>
+            <input
+              type="time"
+              value={draft.backup.scheduleTime || '21:00'}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  backup: { ...draft.backup, scheduleTime: e.target.value },
+                })
+              }
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">
+              Interval (Hari) — jika hari spesifik kosong
+            </label>
             <input
               type="number"
               min={1}
@@ -320,7 +474,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">Batas Retensi File Backup</label>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Batas Retensi File</label>
             <input
               type="number"
               min={1}
@@ -340,26 +494,82 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input
-              type="checkbox"
-              checked={draft.backup.backupAfterUploadIfDue}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  backup: { ...draft.backup, backupAfterUploadIfDue: e.target.checked },
-                })
-              }
-              className="h-4 w-4 rounded border-slate-300"
-            />
-            Picu auto-backup setelah upload selesai jika jadwal sudah jatuh tempo
+        {/* Specific Days of Week */}
+        <div>
+          <label className="mb-1.5 block text-xs font-medium text-slate-600">
+            Pilih Hari Spesifik (opsional — kosongkan untuk memakai interval hari)
           </label>
+          <div className="flex flex-wrap gap-1.5">
+            {WEEKDAYS.map((w) => {
+              const selected = (draft.backup.scheduleDaysOfWeek ?? []).includes(w.day);
+              return (
+                <button
+                  key={w.day}
+                  type="button"
+                  onClick={() => toggleDayOfWeek(w.day)}
+                  className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
+                    selected
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {w.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1.5">
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={draft.backup.runInBackground}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    backup: { ...draft.backup, runInBackground: e.target.checked },
+                  })
+                }
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Tetap berjalan di background (System Tray) saat jendela ditutup
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={draft.backup.openAtLogin}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    backup: { ...draft.backup, openAtLogin: e.target.checked },
+                  })
+                }
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Jalankan otomatis saat Windows menyala (Startup)
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={draft.backup.backupAfterUploadIfDue}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    backup: { ...draft.backup, backupAfterUploadIfDue: e.target.checked },
+                  })
+                }
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              Picu auto-backup setelah upload selesai jika jadwal sudah jatuh tempo
+            </label>
+          </div>
 
           <button
             type="button"
             onClick={handleSaveBackupConfig}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+            className="inline-flex items-center gap-1.5 self-start rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 sm:self-end"
           >
             <Save className="h-4 w-4" />
             Simpan Pengaturan Backup
@@ -397,6 +607,72 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Backup Calendar Modal */}
+      {showCalendar && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-blue-600" />
+                <h3 className="text-sm font-semibold text-slate-900">Kalender Jadwal Backup</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCalendar(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() =>
+                  setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))
+                }
+                className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-50"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="text-sm font-semibold text-slate-900">
+                {calMonth.toLocaleString('id-ID', { month: 'long', year: 'numeric' })}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1))
+                }
+                className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-50"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-slate-500">
+              {WEEKDAYS.map((w) => (
+                <div key={w.day} className="py-1">
+                  {w.label}
+                </div>
+              ))}
+              {renderCalendarDays()}
+            </div>
+
+            <div className="flex flex-wrap gap-3 border-t border-slate-100 pt-3 text-[11px] text-slate-600">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded bg-emerald-600" /> Backup Terakhir
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded bg-blue-100 ring-1 ring-blue-300" /> Jadwal Auto-Backup ({draft.backup.scheduleTime || '21:00'})
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded bg-amber-100 ring-1 ring-amber-300" /> Hari Ini
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

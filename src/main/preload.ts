@@ -30,6 +30,7 @@ export interface ElectronAPI {
   onUploadProgress: (cb: (event: UploadProgressEvent) => void) => () => void;
 
   listUploadedFiles: () => Promise<UploadedFileRecord[]>;
+  searchFileDateTags: (query: string) => Promise<string[]>;
   querySnapshots: (filters: SnapshotQueryFilters) => Promise<SnapshotQueryResult>;
   getFilterOptions: () => Promise<FilterOptionsResult>;
   exportSnapshots: (
@@ -101,6 +102,7 @@ const api: ElectronAPI = {
   },
 
   listUploadedFiles: () => ipcRenderer.invoke('files:list'),
+  searchFileDateTags: (query) => ipcRenderer.invoke('files:searchDateTags', query),
   querySnapshots: (filters) => ipcRenderer.invoke('snapshots:query', filters),
   getFilterOptions: () => ipcRenderer.invoke('snapshots:filterOptions'),
   exportSnapshots: (filters) => ipcRenderer.invoke('snapshots:export', filters),

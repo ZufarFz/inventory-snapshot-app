@@ -168,6 +168,32 @@ export class SnapshotDatabase {
       .all() as unknown as UploadedFileRecord[];
   }
 
+  searchFileDateTags(query: string): string[] {
+    const clean = query.trim();
+    const rows = (
+      clean
+        ? this.db
+            .prepare(
+              `SELECT DISTINCT file_date_tag AS val
+               FROM uploaded_files
+               WHERE file_date_tag IS NOT NULL AND file_date_tag LIKE ?
+               ORDER BY file_date_tag DESC
+               LIMIT 15`,
+            )
+            .all(`%${clean}%`)
+        : this.db
+            .prepare(
+              `SELECT DISTINCT file_date_tag AS val
+               FROM uploaded_files
+               WHERE file_date_tag IS NOT NULL
+               ORDER BY file_date_tag DESC
+               LIMIT 15`,
+            )
+            .all()
+    ) as unknown as Array<{ val: string }>;
+    return rows.map((r) => r.val);
+  }
+
   getUploadedFileById(id: number): UploadedFileRecord | undefined {
     return this.db
       .prepare('SELECT * FROM uploaded_files WHERE id = ?')

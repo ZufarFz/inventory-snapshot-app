@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import type {
   AppSettings,
   SnapshotQueryFilters,
@@ -18,6 +18,8 @@ import { setupAutoUpdater } from './updater';
 import { scanWatchFolder } from './watchFolder';
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
 let db: SnapshotDatabase;
 let settingsPath: string;
 let currentSettings: AppSettings;
@@ -134,8 +136,70 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
   }
 
+  mainWindow.on('close', (e) => {
+    if (!isQuitting && currentSettings?.backup.autoBackupEnabled && currentSettings?.backup.runInBackground) {
+      e.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+}
+
+function setupTray(): void {
+  if (tray) return;
+  // 16x16 solid blue PNG data URL for system tray icon
+  const iconDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAH0lEQVQ4T2NkYPj/n4EBCxg1gBQw6gYqGHUDFQw1AwC2vQIRsX9V2QAAAABJRU5ErkJggg==';
+  const icon = nativeImage.createFromDataURL(iconDataUrl);
+  tray = new Tray(icon);
+  tray.setToolTip('Inventory Report (Background Auto-Backup)');
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: 'Buka Inventory Report',
+      click: () => {
+        if (mainWindow) {
+          mainWindow.show();
+          mainWindow.focus();
+        } else {
+          createWindow();
+        }
+      },
+    },
+    {
+      label: 'Backup Sekarang',
+      click: () => {
+        try {
+          if (currentSettings.backup.backupFolder) {
+            const result = runManualBackup(db, currentSettings);
+            currentSettings = saveSettings(settingsPath, result.updatedSettings);
+          }
+        } catch {
+          // Ignore tray manual backup error if folder missing
+        }
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Keluar Sepenuhnya',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+
+  tray.setContextMenu(contextMenu);
+  tray.on('double-click', () => {
+    if (mainWindow) {
+      mainWindow.show();
+      mainWindow.focus();
+    } else {
+      createWindow();
+    }
   });
 }
 
@@ -199,6 +263,7 @@ app.whenReady().then(() => {
 
   // IPC: Files & Snapshots
   ipcMain.handle('files:list', () => db.getUploadedFiles());
+  ipcMain.handle('files:searchDateTags', (_evt, query: string) => db.searchFileDateTags(query));
   ipcMain.handle('snapshots:query', (_evt, filters: SnapshotQueryFilters) => db.querySnapshots(filters));
   ipcMain.handle('snapshots:filterOptions', () => db.getFilterOptions());
 
@@ -253,6 +318,9 @@ app.whenReady().then(() => {
   ipcMain.handle('settings:get', () => currentSettings);
   ipcMain.handle('settings:save', (_evt, next: AppSettings) => {
     currentSettings = saveSettings(settingsPath, next);
+    if (app.isPackaged) {
+      app.setLoginItemSettings({ openAtLogin: Boolean(currentSettings.backup.openAtLogin) });
+    }
     return currentSettings;
   });
   ipcMain.handle('settings:pickFolder', async (_evt, title?: string) => {
@@ -405,12 +473,17 @@ app.whenReady().then(() => {
   ipcMain.handle('app:version', () => app.getVersion());
 
   createWindow();
+  setupTray();
 
-  // Check auto-backup on startup and every 1 hour
+  if (app.isPackaged) {
+    app.setLoginItemSettings({ openAtLogin: Boolean(currentSettings.backup.openAtLogin) });
+  }
+
+  // Check auto-backup on startup and every 1 minute to match scheduleTime (HH:mm)
   tryAutoBackupIfDue();
   autoBackupTimer = setInterval(() => {
     tryAutoBackupIfDue();
-  }, 60 * 60 * 1000);
+  }, 60 * 1000);
 
   // Check for updates automatically on startup when packaged
   if (app.isPackaged) {
@@ -418,10 +491,25 @@ app.whenReady().then(() => {
   }
 });
 
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
 app.on('window-all-closed', () => {
+  if (
+    !isQuitting &&
+    currentSettings?.backup.autoBackupEnabled &&
+    currentSettings?.backup.runInBackground
+  ) {
+    return;
+  }
   if (autoBackupTimer) {
     clearInterval(autoBackupTimer);
     autoBackupTimer = null;
+  }
+  if (tray) {
+    tray.destroy();
+    tray = null;
   }
   if (db) {
     db.close();

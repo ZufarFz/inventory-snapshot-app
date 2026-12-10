@@ -1,6 +1,6 @@
 {
   "name": "snapshot-stok-harian",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Inventory Report - Aplikasi Native Pencatat Snapshot Stok Harian (SQLite Lokal)",
   "main": "dist-electron/main/main.js",
   "scripts": {
@@ -10,6 +10,7 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:renderer && npm run build:electron",
     "dist": "npm run build && electron-builder --win",
+    "build:online-installer": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe /nologo /target:winexe /out:\"release\\Inventory Report Online Installer.exe\" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll installer\\OnlineInstaller.cs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "vitest run"
   },

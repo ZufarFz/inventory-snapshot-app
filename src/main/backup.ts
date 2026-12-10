@@ -97,14 +97,75 @@ export function runManualBackup(
   };
 }
 
+function parseScheduleTime(scheduleTime: string): { hour: number; minute: number } {
+  const match = /^(\d{1,2}):(\d{2})$/.exec((scheduleTime || '21:00').trim());
+  if (!match) return { hour: 21, minute: 0 };
+  const hour = Math.min(23, Math.max(0, Number(match[1])));
+  const minute = Math.min(59, Math.max(0, Number(match[2])));
+  return { hour, minute };
+}
+
+function isSameLocalDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
 export function isAutoBackupDue(settings: AppSettings, now = new Date()): boolean {
-  const { autoBackupEnabled, backupFolder, intervalDays, lastBackupAt } = settings.backup;
+  const {
+    autoBackupEnabled,
+    backupFolder,
+    intervalDays,
+    scheduleTime,
+    scheduleDaysOfWeek,
+    lastBackupAt,
+  } = settings.backup;
   if (!autoBackupEnabled || !backupFolder) return false;
-  if (!lastBackupAt) return true;
+
+  const { hour, minute } = parseScheduleTime(scheduleTime);
+  const scheduledToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    hour,
+    minute,
+    0,
+    0,
+  );
+
+  // If specific days of week are selected (0=Sun..6=Sat)
+  if (Array.isArray(scheduleDaysOfWeek) && scheduleDaysOfWeek.length > 0) {
+    if (!scheduleDaysOfWeek.includes(now.getDay())) return false;
+    if (now.getTime() < scheduledToday.getTime()) return false;
+    if (lastBackupAt) {
+      const lastDate = new Date(lastBackupAt);
+      if (!Number.isNaN(lastDate.getTime()) && isSameLocalDay(lastDate, now)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Otherwise use intervalDays + scheduleTime
+  if (!lastBackupAt) {
+    return now.getTime() >= scheduledToday.getTime();
+  }
 
   const lastMs = Date.parse(lastBackupAt);
   if (Number.isNaN(lastMs)) return true;
 
-  const intervalMs = Math.max(1, intervalDays) * 24 * 60 * 60 * 1000;
-  return now.getTime() - lastMs >= intervalMs;
+  const lastDate = new Date(lastMs);
+  if (isSameLocalDay(lastDate, now)) return false;
+
+  const startOfLast = new Date(
+    lastDate.getFullYear(),
+    lastDate.getMonth(),
+    lastDate.getDate(),
+  ).getTime();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const daysDiff = Math.floor((startOfToday - startOfLast) / (24 * 60 * 60 * 1000));
+
+  return daysDiff >= Math.max(1, intervalDays) && now.getTime() >= scheduledToday.getTime();
 }

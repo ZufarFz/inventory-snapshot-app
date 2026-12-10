@@ -4,26 +4,32 @@ import {
   Database,
   FileBarChart2,
   FolderSearch,
+  History,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
   Tags,
 } from 'lucide-react';
-import type { AppSettings } from '../shared/types';
+import type { AppSettings, LogsAuthStatus } from '../shared/types';
 import { ChangeLogsModal } from './components/ChangeLogsModal';
 import { CompareTab } from './components/CompareTab';
 import { GenreTab, type GenreCacheState } from './components/GenreTab';
+import { LogsTab } from './components/LogsTab';
 import { ReportTab } from './components/ReportTab';
 import { SettingsTab } from './components/SettingsTab';
 import { SnapshotsTab } from './components/SnapshotsTab';
 import { WatchTab } from './components/WatchTab';
 
-type TabKey = 'watch' | 'snapshots' | 'compare' | 'genre' | 'report' | 'settings';
+type TabKey = 'watch' | 'snapshots' | 'compare' | 'genre' | 'report' | 'settings' | 'logs';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabKey>('watch');
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [showLogsModal, setShowLogsModal] = useState(false);
+  const [showLogsAuthModal, setShowLogsAuthModal] = useState(false);
+  const [logsAuth, setLogsAuth] = useState<{ authenticated: boolean; username: string | null }>({
+    authenticated: false,
+    username: null,
+  });
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [genreCache, setGenreCache] = useState<GenreCacheState | null>(null);
@@ -37,12 +43,16 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault();
-        setShowLogsModal(true);
+        if (logsAuth.authenticated) {
+          setActiveTab('logs');
+        } else {
+          setShowLogsAuthModal(true);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [logsAuth.authenticated]);
 
   const handleSaveSettings = async (next: AppSettings) => {
     const saved = await window.electronAPI.saveSettings(next);
@@ -116,6 +126,16 @@ export const App: React.FC = () => {
       subtitle: 'Database, backup & update',
       icon: <Settings className="h-4 w-4 shrink-0" />,
     },
+    ...(logsAuth.authenticated
+      ? [
+          {
+            key: 'logs' as TabKey,
+            label: 'Logs Perubahan',
+            subtitle: 'Riwayat upload & update',
+            icon: <History className="h-4 w-4 shrink-0" />,
+          },
+        ]
+      : []),
   ];
 
   const activeNav = navItems.find((item) => item.key === activeTab);
@@ -201,22 +221,6 @@ export const App: React.FC = () => {
             );
           })}
         </nav>
-
-        <div className="border-t border-slate-200 px-3 py-3 text-center text-[11px] text-slate-500">
-          {sidebarOpen ? (
-            <>
-              Folder Pantauan:{' '}
-              <span className="font-semibold text-slate-800">
-                {settings?.watchFolders.length ?? 0}
-              </span>{' '}
-              aktif
-            </>
-          ) : (
-            <span className="font-semibold text-slate-700" title="Folder Pantauan Aktif">
-              {settings?.watchFolders.length ?? 0}F
-            </span>
-          )}
-        </div>
       </aside>
 
       {/* Main Content */}
@@ -264,12 +268,33 @@ export const App: React.FC = () => {
                   refreshToken={refreshToken}
                 />
               )}
+              {activeTab === 'logs' && logsAuth.authenticated && (
+                <LogsTab
+                  username={logsAuth.username}
+                  onUsernameUpdated={(nextUser) =>
+                    setLogsAuth((prev) => ({ ...prev, username: nextUser }))
+                  }
+                  onLockAndClose={async () => {
+                    await window.electronAPI.logoutLogs();
+                    setLogsAuth({ authenticated: false, username: null });
+                    setActiveTab('watch');
+                  }}
+                />
+              )}
             </>
           )}
         </main>
       </div>
 
-      <ChangeLogsModal open={showLogsModal} onClose={() => setShowLogsModal(false)} />
+      <ChangeLogsModal
+        open={showLogsAuthModal}
+        onClose={() => setShowLogsAuthModal(false)}
+        onAuthenticated={(status: LogsAuthStatus) => {
+          setShowLogsAuthModal(false);
+          setLogsAuth({ authenticated: true, username: status.username });
+          setActiveTab('logs');
+        }}
+      />
     </div>
   );
 };

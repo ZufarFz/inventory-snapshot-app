@@ -159,6 +159,10 @@ export interface BackupSettings {
   backupFolder: string;
   autoBackupEnabled: boolean;
   intervalDays: number;
+  scheduleTime: string; // HH:mm
+  scheduleDaysOfWeek: number[]; // 0=Min..6=Sab; empty = use intervalDays
+  runInBackground: boolean;
+  openAtLogin: boolean;
   backupAfterUploadIfDue: boolean;
   maxRetentionCount: number;
   lastBackupAt: string | null;
