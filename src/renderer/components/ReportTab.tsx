@@ -66,10 +66,9 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
     kelompok: '',
   });
 
-  // Debounced autocomplete for Tanggal File
+  // Debounced autocomplete for Tanggal File (only query when user types something)
   const [dateSuggestions, setDateSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [searchingDates, setSearchingDates] = useState(false);
 
   const [fontPreset, setFontPreset] = useState<FontSizePreset>('medium');
   const [report, setReport] = useState<GenreReportResult | null>(null);
@@ -93,17 +92,19 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
     });
   }, [refreshToken]);
 
-  // Debounce query when user stops typing Tanggal File (350ms)
+  // Debounce query only when user has typed at least 1 character (no query on empty click)
   useEffect(() => {
-    if (!showSuggestions) return;
-    const timer = setTimeout(async () => {
-      setSearchingDates(true);
-      try {
-        const list = await window.electronAPI.searchFileDateTags(filter.fileDateTag);
-        setDateSuggestions(list);
-      } finally {
-        setSearchingDates(false);
+    const q = filter.fileDateTag.trim();
+    if (!showSuggestions || q === '') {
+      if (q === '') {
+        setDateSuggestions([]);
       }
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      const list = await window.electronAPI.searchFileDateTags(q);
+      setDateSuggestions(list);
     }, 350);
 
     return () => clearTimeout(timer);
@@ -161,30 +162,22 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
             }}
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
           />
-          {showSuggestions && (
+          {showSuggestions && filter.fileDateTag.trim() !== '' && dateSuggestions.length > 0 && (
             <div className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
-              {searchingDates ? (
-                <div className="px-3 py-2 text-xs text-slate-500">Mencari tanggal...</div>
-              ) : dateSuggestions.length === 0 ? (
-                <div className="px-3 py-2 text-xs text-slate-500">
-                  Tidak ada tanggal file yang cocok.
-                </div>
-              ) : (
-                dateSuggestions.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setFilter({ ...filter, fileDateTag: tag });
-                      setShowSuggestions(false);
-                    }}
-                    className="block w-full px-3 py-1.5 text-left font-mono text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700"
-                  >
-                    {tag}
-                  </button>
-                ))
-              )}
+              {dateSuggestions.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setFilter({ ...filter, fileDateTag: tag });
+                    setShowSuggestions(false);
+                  }}
+                  className="block w-full px-3 py-1.5 text-left font-mono text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700"
+                >
+                  {tag}
+                </button>
+              ))}
             </div>
           )}
         </div>

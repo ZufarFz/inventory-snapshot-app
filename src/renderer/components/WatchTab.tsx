@@ -237,12 +237,6 @@ export const WatchTab: React.FC<WatchTabProps> = ({
                       <div className="whitespace-nowrap font-medium text-slate-900">
                         {file.file_name}
                       </div>
-                      <div
-                        title={file.file_path}
-                        className="max-w-[260px] truncate font-mono text-[11px] text-slate-400"
-                      >
-                        {file.file_path}
-                      </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                       <span className="font-mono text-xs">

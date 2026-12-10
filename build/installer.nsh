@@ -7,26 +7,32 @@
   Var WatchFolderInput
   Var WatchFolderBrowseBtn
   Var WatchFolderValue
+  Var NextBtnHwnd
 !endif
 
 !macro customInit
   StrCpy $WatchFolderValue ""
   ${If} ${FileExists} "D:\*.*"
-    StrCpy $INSTDIR "D:\InventoryReport\App"
+    StrCpy $INSTDIR "D:\InventoryReport"
   ${Else}
-    StrCpy $INSTDIR "$LOCALAPPDATA\InventoryReport\App"
+    StrCpy $INSTDIR "$LOCALAPPDATA\InventoryReport"
   ${EndIf}
 !macroend
+
+; Allow Next button even if user picks root drive like D:\, then normalize on leave
+!define MUI_DIRECTORYPAGE_VERIFYONLEAVE
 
 !macro customPageAfterChangeDir
   Page custom WatchFolderPageCreate WatchFolderPageLeave
 
   Function NormalizeInstDirToApp
     StrLen $0 $INSTDIR
-    IntOp $0 $0 - 1
-    StrCpy $1 $INSTDIR 1 $0
-    ${If} $1 == "\"
-      StrCpy $INSTDIR $INSTDIR $0
+    ${If} $0 > 0
+      IntOp $0 $0 - 1
+      StrCpy $1 $INSTDIR 1 $0
+      ${If} $1 == "\"
+        StrCpy $INSTDIR $INSTDIR $0
+      ${EndIf}
     ${EndIf}
 
     StrCpy $2 $INSTDIR "" -4
@@ -40,10 +46,20 @@
     ${EndIf}
   FunctionEnd
 
+  Function UpdateWatchFolderNextButton
+    GetDlgItem $NextBtnHwnd $HWNDPARENT 1
+    ${NSD_GetText} $WatchFolderInput $0
+    ${If} $0 == ""
+      EnableWindow $NextBtnHwnd 0
+    ${Else}
+      EnableWindow $NextBtnHwnd 1
+    ${EndIf}
+  FunctionEnd
+
   Function WatchFolderPageCreate
     Call NormalizeInstDirToApp
 
-    !insertmacro MUI_HEADER_TEXT "Folder Pantauan File Export" "Pilih folder tempat menyimpan file export stok (.xlsx / .csv) untuk dipantau aplikasi."
+    !insertmacro MUI_HEADER_TEXT "Folder Pantauan File Export" "Wajib pilih folder tempat menyimpan file export stok (.xlsx / .csv) untuk dipantau aplikasi."
 
     nsDialogs::Create 1018
     Pop $WatchFolderDialog
@@ -54,20 +70,26 @@
     ${NSD_CreateLabel} 0 8u 100% 24u "Aplikasi akan di-install ke: $INSTDIR$\r$\nDatabase lokal disimpan terpisah (aman saat update) di: $INSTDIR\..\App_data"
     Pop $0
 
-    ${NSD_CreateLabel} 0 42u 100% 12u "Folder Pantauan (Watch Folder):"
+    ${NSD_CreateLabel} 0 42u 100% 12u "Folder Pantauan (Wajib Diisi):"
     Pop $0
 
     ${NSD_CreateDirRequest} 0 56u 78% 14u "$WatchFolderValue"
     Pop $WatchFolderInput
+    ${NSD_OnChange} $WatchFolderInput WatchFolderInputChanged
 
     ${NSD_CreateBrowseButton} 80% 55u 20% 16u "Browse..."
     Pop $WatchFolderBrowseBtn
     ${NSD_OnClick} $WatchFolderBrowseBtn WatchFolderBrowseClick
 
-    ${NSD_CreateLabel} 0 80u 100% 24u "Catatan: Pengaturan folder pantauan ini bisa dikosongkan sementara atau diubah nanti oleh admin."
+    ${NSD_CreateLabel} 0 80u 100% 24u "Silakan pilih folder acuan terlebih dahulu untuk melanjutkan instalasi."
     Pop $0
 
+    Call UpdateWatchFolderNextButton
     nsDialogs::Show
+  FunctionEnd
+
+  Function WatchFolderInputChanged
+    Call UpdateWatchFolderNextButton
   FunctionEnd
 
   Function WatchFolderBrowseClick
@@ -76,11 +98,16 @@
     Pop $1
     ${If} $1 != error
       ${NSD_SetText} $WatchFolderInput $1
+      Call UpdateWatchFolderNextButton
     ${EndIf}
   FunctionEnd
 
   Function WatchFolderPageLeave
     ${NSD_GetText} $WatchFolderInput $WatchFolderValue
+    ${If} $WatchFolderValue == ""
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Silakan pilih folder pantauan terlebih dahulu sebelum melanjutkan."
+      Abort
+    ${EndIf}
   FunctionEnd
 !macroend
 
