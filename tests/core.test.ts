@@ -28,7 +28,7 @@ afterEach(() => {
 describe('Snapshot Stok Harian Core', () => {
   it('resolves database path inside <parent>/App_data/stok.db when packaged', () => {
     const root = makeTempDir();
-    const appDir = path.join(root, 'InventoryReport', 'App');
+    const appDir = path.join(root, 'InventoryReport', 'Inventory Report');
     fs.mkdirSync(appDir, { recursive: true });
     const exePath = path.join(appDir, 'Inventory Report.exe');
     const paths = resolveAppPaths({ isPackaged: true, exePath });

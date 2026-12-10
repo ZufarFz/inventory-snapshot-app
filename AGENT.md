@@ -8,12 +8,12 @@ Pada PC cabang (mode terpaket `.exe`), struktur folder instalasi **selalu terpis
 
 ```text
 D:\InventoryReport\
-├── App\         <- File program Electron & aset aplikasi (di-update/ditimpa oleh installer)
-└── App_data\    <- Database SQLite (stok.db) & konfigurasi (settings.json)
+├── Inventory Report\   <- File program Electron & aset aplikasi (di-update/ditimpa oleh installer)
+└── App_data\           <- Database SQLite (stok.db) & konfigurasi (settings.json)
 ```
 
 * **Aturan Utama:**
-  * Proses update atau *reinstall* **HANYA boleh mengganti isi folder `App\`**.
+  * Proses update atau *reinstall* **HANYA boleh mengganti isi folder `Inventory Report\`**.
   * Folder **`App_data\` DILARANG KERAS dihapus, di-reset, atau ditimpa** saat update aplikasi maupun saat instalasi ulang.
   * Di mode *development* (`!app.isPackaged`), database tetap berada di `./data/stok.db`.
 

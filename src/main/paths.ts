@@ -42,8 +42,8 @@ export function resolveAppPaths(options?: {
 
   const isPackaged = options?.isPackaged ?? false;
   if (isPackaged) {
-    // Installed structure: <Base>\InventoryReport\App\Inventory Report.exe
-    // Data folder sits outside App\: <Base>\InventoryReport\App_data\
+    // Installed structure: <Base>\InventoryReport\Inventory Report\Inventory Report.exe
+    // Data folder sits outside app folder: <Base>\InventoryReport\App_data\
     const appRootDir = path.dirname(options?.exePath ?? process.execPath);
     const parentDir = path.dirname(appRootDir);
     const dataDir = path.join(parentDir, 'App_data');
