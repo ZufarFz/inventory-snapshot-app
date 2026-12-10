@@ -26,12 +26,15 @@ afterEach(() => {
 });
 
 describe('Snapshot Stok Harian Core', () => {
-  it('resolves database path inside <app-dir>/data/stok.db', () => {
+  it('resolves database path inside <parent>/App_data/stok.db when packaged', () => {
     const root = makeTempDir();
-    const exePath = path.join(root, 'SnapshotStok.exe');
+    const appDir = path.join(root, 'InventoryReport', 'App');
+    fs.mkdirSync(appDir, { recursive: true });
+    const exePath = path.join(appDir, 'Inventory Report.exe');
     const paths = resolveAppPaths({ isPackaged: true, exePath });
-    expect(paths.dataDir).toBe(path.join(root, 'data'));
-    expect(paths.dbPath).toBe(path.join(root, 'data', 'stok.db'));
+    expect(paths.appRootDir).toBe(appDir);
+    expect(paths.dataDir).toBe(path.join(root, 'InventoryReport', 'App_data'));
+    expect(paths.dbPath).toBe(path.join(root, 'InventoryReport', 'App_data', 'stok.db'));
     expect(fs.existsSync(paths.dataDir)).toBe(true);
   });
 

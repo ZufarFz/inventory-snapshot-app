@@ -59,25 +59,6 @@ export const App: React.FC = () => {
     setSettings(saved);
   };
 
-  const handleAddWatchFolder = async () => {
-    if (!settings) return;
-    const picked = await window.electronAPI.pickFolder('Tambah Folder Pantauan Export Toko');
-    if (picked && !settings.watchFolders.includes(picked)) {
-      await handleSaveSettings({
-        ...settings,
-        watchFolders: [...settings.watchFolders, picked],
-      });
-    }
-  };
-
-  const handleRemoveWatchFolder = async (folder: string) => {
-    if (!settings) return;
-    await handleSaveSettings({
-      ...settings,
-      watchFolders: settings.watchFolders.filter((f) => f !== folder),
-    });
-  };
-
   const handleUploadComplete = async () => {
     const latestSettings = await window.electronAPI.getSettings();
     setSettings(latestSettings);
@@ -242,8 +223,6 @@ export const App: React.FC = () => {
               {activeTab === 'watch' && (
                 <WatchTab
                   watchFolders={settings.watchFolders}
-                  onAddWatchFolder={handleAddWatchFolder}
-                  onRemoveWatchFolder={handleRemoveWatchFolder}
                   onUploadComplete={handleUploadComplete}
                 />
               )}
@@ -266,6 +245,7 @@ export const App: React.FC = () => {
                   settings={settings}
                   onSaveSettings={handleSaveSettings}
                   refreshToken={refreshToken}
+                  isAdmin={logsAuth.authenticated}
                 />
               )}
               {activeTab === 'logs' && logsAuth.authenticated && (

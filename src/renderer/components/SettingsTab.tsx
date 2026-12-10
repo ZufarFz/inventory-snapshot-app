@@ -25,6 +25,7 @@ interface SettingsTabProps {
   settings: AppSettings;
   onSaveSettings: (next: AppSettings) => Promise<void>;
   refreshToken: number;
+  isAdmin: boolean;
 }
 
 const WEEKDAYS = [
@@ -46,6 +47,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
   onSaveSettings,
   refreshToken,
+  isAdmin,
 }) => {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [dbInfo, setDbInfo] = useState<DatabaseInfo | null>(null);
@@ -247,86 +249,88 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
       )}
 
-      {/* Database & Auto-Update */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-          <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-              <Database className="h-4 w-4" />
+      {/* Database & Auto-Update (Database & Watch Folder only shown to logged-in admin) */}
+      <div className={`grid grid-cols-1 gap-4 ${isAdmin ? 'lg:grid-cols-2' : ''}`}>
+        {isAdmin && (
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+            <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                <Database className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">Database SQLite & Folder Pantauan</h2>
+                <p className="text-xs text-slate-500">Penyimpanan lokal per cabang (WAL mode)</p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">Database SQLite Lokal</h2>
-              <p className="text-xs text-slate-500">Penyimpanan lokal per cabang (WAL mode)</p>
+
+            {dbInfo && (
+              <dl className="space-y-1.5 text-sm">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Lokasi File DB:</dt>
+                  <dd className="text-right font-mono text-xs text-slate-800 break-all">{dbInfo.dbPath}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Ukuran Database:</dt>
+                  <dd className="font-medium text-slate-900">{formatBytes(dbInfo.sizeBytes)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Total File Terupload:</dt>
+                  <dd className="font-medium text-slate-900">{dbInfo.uploadedFilesCount.toLocaleString('id-ID')}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Total Baris Snapshot:</dt>
+                  <dd className="font-medium text-slate-900">{dbInfo.totalSnapshotRows.toLocaleString('id-ID')}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Versi Skema:</dt>
+                  <dd className="font-medium text-slate-900">v{dbInfo.schemaVersion}</dd>
+                </div>
+              </dl>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => window.electronAPI.openDataFolder()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <FolderOpen className="h-4 w-4" />
+                Buka Folder Database
+              </button>
+              <button
+                type="button"
+                onClick={handleAddWatchFolder}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <FolderPlus className="h-4 w-4" />
+                Tambah Folder Pantauan
+              </button>
             </div>
-          </div>
 
-          {dbInfo && (
-            <dl className="space-y-1.5 text-sm">
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-500">Lokasi File DB:</dt>
-                <dd className="text-right font-mono text-xs text-slate-800 break-all">{dbInfo.dbPath}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500">Ukuran Database:</dt>
-                <dd className="font-medium text-slate-900">{formatBytes(dbInfo.sizeBytes)}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500">Total File Terupload:</dt>
-                <dd className="font-medium text-slate-900">{dbInfo.uploadedFilesCount.toLocaleString('id-ID')}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500">Total Baris Snapshot:</dt>
-                <dd className="font-medium text-slate-900">{dbInfo.totalSnapshotRows.toLocaleString('id-ID')}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500">Versi Skema:</dt>
-                <dd className="font-medium text-slate-900">v{dbInfo.schemaVersion}</dd>
-              </div>
-            </dl>
-          )}
-
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => window.electronAPI.openDataFolder()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <FolderOpen className="h-4 w-4" />
-              Buka Folder Database
-            </button>
-            <button
-              type="button"
-              onClick={handleAddWatchFolder}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <FolderPlus className="h-4 w-4" />
-              Tambah Folder Pantauan
-            </button>
-          </div>
-
-          {draft.watchFolders.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-slate-500">Folder Pantauan Aktif:</p>
-              <div className="flex flex-wrap gap-1.5">
-                {draft.watchFolders.map((folder) => (
-                  <span
-                    key={folder}
-                    className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs text-slate-700"
-                  >
-                    {folder}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveWatchFolder(folder)}
-                      className="text-slate-400 hover:text-rose-600"
+            {draft.watchFolders.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-slate-500">Folder Pantauan Aktif:</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {draft.watchFolders.map((folder) => (
+                    <span
+                      key={folder}
+                      className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs text-slate-700"
                     >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
+                      {folder}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveWatchFolder(folder)}
+                        className="text-slate-400 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         {/* Auto-Update */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">

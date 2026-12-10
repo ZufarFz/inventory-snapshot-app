@@ -1,6 +1,6 @@
 {
   "name": "snapshot-stok-harian",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Inventory Report - Aplikasi Native Pencatat Snapshot Stok Harian (SQLite Lokal)",
   "main": "dist-electron/main/main.js",
   "scripts": {
@@ -38,7 +38,8 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh"
     },
     "publish": [
       {
