@@ -121,6 +121,8 @@
 !macro customInstall
   CreateDirectory "$INSTDIR\..\App_data"
 
+  nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report LAN" dir=in action=allow protocol=TCP localport=3005 profile=private,domain'
+
   ${If} $WatchFolderValue != ""
     ${IfNot} ${FileExists} "$INSTDIR\..\App_data\settings.json"
       ${StrRep} $R0 "$WatchFolderValue" "\" "\\"
@@ -140,9 +142,18 @@
       FileWrite $R1 '    "lastBackupAt": null,$\r$\n'
       FileWrite $R1 '    "lastBackupStatus": null,$\r$\n'
       FileWrite $R1 '    "lastBackupMessage": null$\r$\n'
+      FileWrite $R1 '  },$\r$\n'
+      FileWrite $R1 '  "server": {$\r$\n'
+      FileWrite $R1 '    "mode": null,$\r$\n'
+      FileWrite $R1 '    "lanEnabled": false,$\r$\n'
+      FileWrite $R1 '    "port": 3005$\r$\n'
       FileWrite $R1 '  }$\r$\n'
       FileWrite $R1 '}$\r$\n'
       FileClose $R1
     ${EndIf}
   ${EndIf}
+!macroend
+
+!macro customUnInstall
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report LAN"'
 !macroend

@@ -21,6 +21,43 @@ export const SNAPSHOT_COLUMNS = [
 
 export type SnapshotColumn = (typeof SNAPSHOT_COLUMNS)[number];
 
+export type AppMode = 'host' | 'client' | null;
+export type UserRole = 'admin' | 'operator';
+export type RuntimeKind = 'electron-host' | 'electron-client' | 'web';
+
+export type DataChangedScope =
+  | 'snapshots'
+  | 'compare'
+  | 'genre'
+  | 'report'
+  | 'settings'
+  | 'backup'
+  | 'logs';
+
+export interface DataChangedEvent {
+  type: 'data:changed';
+  scope: DataChangedScope;
+  timestamp: string;
+}
+
+export interface ServerTlsSettings {
+  enabled: boolean;
+  certPath?: string;
+  keyPath?: string;
+}
+
+export interface ServerSettings {
+  mode: AppMode;
+  lanEnabled: boolean;
+  port: number;
+  bindAddress: string;
+  enableWebUI: boolean;
+  allowedCidrs: string[];
+  tls: ServerTlsSettings;
+  hostUrl: string;
+  authToken?: string;
+}
+
 export interface UploadedFileRecord {
   id: number;
   file_name: string;
@@ -173,6 +210,7 @@ export interface BackupSettings {
 export interface AppSettings {
   watchFolders: string[];
   backup: BackupSettings;
+  server: ServerSettings;
 }
 
 export interface DatabaseInfo {
@@ -308,3 +346,75 @@ export interface GenreImportResult {
   updatedAt: string;
 }
 
+export interface UserRecord {
+  id: number;
+  username: string;
+  role: UserRole;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuthSessionStatus {
+  hasUsers: boolean;
+  authenticated: boolean;
+  user: {
+    id: number;
+    username: string;
+    role: UserRole;
+  } | null;
+  expiresAt?: number;
+}
+
+export interface AuthLoginResponse {
+  token: string;
+  expiresAt: number;
+  user: {
+    id: number;
+    username: string;
+    role: UserRole;
+  };
+}
+
+export interface ServerLanStatus {
+  running: boolean;
+  lanEnabled: boolean;
+  port: number;
+  bindAddress: string;
+  urls: string[];
+  ips: string[];
+  connectedClients: number;
+  error?: string | null;
+}
+
+export interface DiscoveredHost {
+  name: string;
+  ip: string;
+  port: number;
+  url: string;
+  version: string;
+}
+
+export interface RuntimeContextInfo {
+  runtime: RuntimeKind;
+  mode: AppMode;
+  needsModeSelection: boolean;
+  hostUrl: string;
+  isPackaged: boolean;
+}
+
+export interface AuditTrailRecord {
+  id: number;
+  user_id: number | null;
+  username: string | null;
+  action: string;
+  detail: string | null;
+  client_ip: string | null;
+  created_at: string;
+}
+
+export interface AuditTrailQueryResult {
+  rows: AuditTrailRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+}

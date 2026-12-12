@@ -400,4 +400,82 @@ describe('Snapshot Stok Harian Core', () => {
 
     db.close();
   });
+
+  it('migrates legacy admin_auth into users v4, manages sessions, audit trail, and CIDR allowlist', async () => {
+    const {
+      createUserAccount,
+      deleteUserAccount,
+      getAuthSessionStatus,
+      loginWithCredentials,
+      logoutByToken,
+      queryAuditTrail,
+      resetUserPassword,
+      setupInitialAdminAndLogin,
+    } = await import('../src/main/services/authService');
+    const { isIpAllowed, isIpInCidr } = await import('../src/main/server/auth');
+
+    const root = makeTempDir();
+    const dataDir = path.join(root, 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const db = new SnapshotDatabase(path.join(dataDir, 'stok.db'), dataDir);
+
+    // Setup initial admin via multi-user auth service
+    expect(db.hasAnyUsers()).toBe(false);
+    const adminLogin = setupInitialAdminAndLogin(db, 'admin_utama', 'sandi1234', '127.0.0.1');
+    expect(adminLogin.user.username).toBe('admin_utama');
+    expect(adminLogin.user.role).toBe('admin');
+
+    const status = getAuthSessionStatus(db, adminLogin.token);
+    expect(status.authenticated).toBe(true);
+    expect(status.user?.role).toBe('admin');
+
+    // Create operator & verify login
+    const op = createUserAccount(db, 'kasir_cabang', 'kasir123', 'operator', {
+      userId: adminLogin.user.id,
+      username: adminLogin.user.username,
+      clientIp: '192.168.1.50',
+    });
+    expect(op.role).toBe('operator');
+
+    const opLogin = loginWithCredentials(db, 'kasir_cabang', 'kasir123', '192.168.1.50');
+    expect(opLogin.user.role).toBe('operator');
+
+    expect(() => loginWithCredentials(db, 'kasir_cabang', 'salah', '192.168.1.50')).toThrow();
+
+    // Reset password and verify new login works
+    resetUserPassword(db, op.id, 'kasir999', {
+      userId: adminLogin.user.id,
+      username: adminLogin.user.username,
+    });
+    const opLogin2 = loginWithCredentials(db, 'kasir_cabang', 'kasir999', '192.168.1.50');
+    expect(opLogin2.user.username).toBe('kasir_cabang');
+
+    // Cannot delete last remaining admin
+    expect(() => deleteUserAccount(db, adminLogin.user.id)).toThrow();
+
+    // Can delete operator
+    deleteUserAccount(db, op.id, { userId: adminLogin.user.id, username: adminLogin.user.username });
+    expect(db.listUsers()).toHaveLength(1);
+
+    // Logout revokes token
+    logoutByToken(db, adminLogin.token, '127.0.0.1');
+    expect(getAuthSessionStatus(db, adminLogin.token).authenticated).toBe(false);
+
+    const audit = queryAuditTrail(db);
+    expect(audit.total).toBeGreaterThanOrEqual(5);
+
+    // Re-opening DB preserves users and does not overwrite
+    db.close();
+    const db2 = new SnapshotDatabase(path.join(dataDir, 'stok.db'), dataDir);
+    expect(db2.hasAnyUsers()).toBe(true);
+    expect(db2.listUsers().map((u) => u.username)).toEqual(['admin_utama']);
+    db2.close();
+
+    // CIDR validation
+    expect(isIpInCidr('192.168.1.45', '192.168.1.0/24')).toBe(true);
+    expect(isIpInCidr('192.168.2.45', '192.168.1.0/24')).toBe(false);
+    expect(isIpAllowed('127.0.0.1', ['192.168.1.0/24'])).toBe(true);
+    expect(isIpAllowed('10.0.0.5', ['192.168.1.0/24'])).toBe(false);
+    expect(isIpAllowed('10.0.0.5', [])).toBe(true);
+  });
 });

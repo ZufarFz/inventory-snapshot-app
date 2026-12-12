@@ -2,116 +2,194 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import type {
+  AppMode,
   AppSettings,
+  DataChangedEvent,
+  DataChangedScope,
+  RuntimeContextInfo,
+  ServerLanStatus,
   SnapshotQueryFilters,
   UpdateStatusEvent,
-  UploadedFileRecord,
   UploadProgressEvent,
+  UserRole,
 } from '../shared/types';
-import { isAutoBackupDue, listBackupFiles, runManualBackup } from './backup';
+import { RemoteHostClient } from './clientProxy';
 import { SnapshotDatabase } from './database';
-import { exportComparisonToFile, exportSnapshotsToFile } from './exporter';
-import { parseFileNameMeta, parseGenreFile, parseInventoryFile } from './parser';
-import { resolveAppPaths } from './paths';
+import { resolveAppPaths, type AppPaths } from './paths';
+import { scanLanHosts } from './server/discovery';
+import { LanHttpServer } from './server/httpServer';
+import {
+  createUserAccount,
+  deleteUserAccount,
+  getAuthSessionStatus,
+  listUsers,
+  loginWithCredentials,
+  logoutByToken,
+  queryAuditTrail,
+  resetUserPassword,
+  setupInitialAdminAndLogin,
+} from './services/authService';
+import { executeManualBackup, listBackups, tryAutoBackupIfDue } from './services/backupService';
+import { compareSnapshots, exportComparisonFile } from './services/compareService';
+import {
+  confirmGenreImportFromFile,
+  previewGenreImportFromFile,
+  queryGenreMappings,
+} from './services/genreService';
+import {
+  changeLogsPassword,
+  getLogsAuthStatus,
+  loginLogs,
+  queryChangeLogs,
+  setupLogsAuth,
+} from './services/logsService';
+import { getGenreReport } from './services/reportService';
+import { getDatabaseInfo, updateSettings } from './services/settingsService';
+import {
+  exportSnapshotsFile,
+  getFilterOptions,
+  getItemHistory,
+  listUploadedFiles,
+  querySnapshots,
+  searchFileDateTags,
+} from './services/snapshotService';
+import {
+  processBatchUpload,
+  processSingleUpload,
+  scanWatchFolders,
+} from './services/watchService';
 import { loadSettings, saveSettings } from './settings';
 import { setupAutoUpdater } from './updater';
-import { scanWatchFolder } from './watchFolder';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
-let db: SnapshotDatabase;
-let settingsPath: string;
+let db: SnapshotDatabase | null = null;
+let lanServer: LanHttpServer | null = null;
+let remoteClient: RemoteHostClient | null = null;
+let appPaths: AppPaths;
 let currentSettings: AppSettings;
 let autoBackupTimer: NodeJS.Timeout | null = null;
 let lastUpdateStatus: UpdateStatusEvent = { status: 'idle' };
-let logsSession: { authenticated: boolean; username: string | null } = {
-  authenticated: false,
-  username: null,
-};
 
-function sendProgress(event: UploadProgressEvent): void {
+function isClientMode(): boolean {
+  return currentSettings?.server.mode === 'client';
+}
+
+function getHostAuthUser(): { id: number; username: string; role: UserRole } | null {
+  const status = getAuthSessionStatus(ensureHostDb(), currentSettings.server.authToken);
+  return status.authenticated ? status.user : null;
+}
+
+function requireHostAdmin(): { id: number; username: string; role: UserRole } {
+  const user = getHostAuthUser();
+  if (!user || user.role !== 'admin') {
+    throw new Error('Akses ditolak: fitur ini hanya untuk akun role admin.');
+  }
+  return user;
+}
+
+function sendProgressToRenderer(event: UploadProgressEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('watch:progress', event);
   }
 }
 
-function tryAutoBackupIfDue(): void {
-  if (!isAutoBackupDue(currentSettings)) return;
-  try {
-    const result = runManualBackup(db, currentSettings);
-    currentSettings = saveSettings(settingsPath, result.updatedSettings);
-  } catch (err) {
-    currentSettings = saveSettings(settingsPath, {
-      ...currentSettings,
-      backup: {
-        ...currentSettings.backup,
-        lastBackupAt: new Date().toISOString(),
-        lastBackupStatus: 'error',
-        lastBackupMessage: err instanceof Error ? err.message : 'Auto-backup gagal.',
-      },
-    });
+function broadcastProgress(event: UploadProgressEvent): void {
+  sendProgressToRenderer(event);
+  lanServer?.broadcastProgress(event);
+}
+
+function sendDataChangedToRenderer(event: DataChangedEvent): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('data:changed', event);
   }
 }
 
-function processSingleUpload(filePath: string): UploadedFileRecord {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`File tidak ditemukan: ${filePath}`);
+function broadcastDataChanged(scope: DataChangedScope): void {
+  sendDataChangedToRenderer({
+    type: 'data:changed',
+    scope,
+    timestamp: new Date().toISOString(),
+  });
+  lanServer?.broadcastDataChanged(scope);
+}
+
+function ensureHostDb(): SnapshotDatabase {
+  if (!db) {
+    db = new SnapshotDatabase(appPaths.dbPath, appPaths.dataDir);
+  }
+  return db;
+}
+
+async function syncLanServerState(): Promise<ServerLanStatus> {
+  if (isClientMode()) {
+    if (lanServer) {
+      await lanServer.stop();
+    }
+    return {
+      running: false,
+      lanEnabled: false,
+      port: currentSettings.server.port,
+      bindAddress: currentSettings.server.bindAddress,
+      urls: [],
+      ips: [],
+      connectedClients: 0,
+    };
   }
 
-  const fileName = path.basename(filePath);
-  const fileExt = path.extname(fileName).toLowerCase();
-  const stat = fs.statSync(filePath);
-  const dateModified = Math.floor(stat.mtimeMs);
-  const meta = parseFileNameMeta(fileName);
+  const hostDb = ensureHostDb();
+  if (!lanServer) {
+    lanServer = new LanHttpServer({
+      db: hostDb,
+      settingsPath: appPaths.settingsPath,
+      distDir: path.join(__dirname, '..', '..', 'dist'),
+      getSettings: () => currentSettings,
+      onSettingsUpdated: (next) => {
+        currentSettings = next;
+        if (app.isPackaged) {
+          app.setLoginItemSettings({ openAtLogin: Boolean(currentSettings.backup.openAtLogin) });
+        }
+        void syncLanServerState();
+      },
+      getAppVersion: () => app.getVersion(),
+    });
+  }
 
-  sendProgress({
-    fileName,
-    stage: 'reading',
-    processedRows: 0,
-    totalRows: 0,
-    message: `Membaca ${fileName}...`,
-  });
+  if (currentSettings.server.lanEnabled) {
+    return lanServer.start();
+  }
+  return lanServer.stop();
+}
 
-  const rows = parseInventoryFile(filePath);
+function ensureRemoteClient(): RemoteHostClient {
+  if (!remoteClient) {
+    remoteClient = new RemoteHostClient(sendProgressToRenderer, sendDataChangedToRenderer);
+  }
+  remoteClient.configure(currentSettings.server.hostUrl, currentSettings.server.authToken);
+  return remoteClient;
+}
 
-  sendProgress({
-    fileName,
-    stage: 'inserting',
-    processedRows: 0,
-    totalRows: rows.length,
-    message: `Menyimpan ${rows.length.toLocaleString('id-ID')} baris ke SQLite...`,
-  });
-
-  const record = db.upsertSnapshotFile(
-    {
-      file_name: fileName,
-      file_type_prefix: meta.file_type_prefix,
-      file_date_tag: meta.file_date_tag,
-      file_path: filePath,
-      file_ext: fileExt,
-      date_modified: dateModified,
-    },
-    rows,
-    (processed, total) => {
-      sendProgress({
-        fileName,
-        stage: 'inserting',
-        processedRows: processed,
-        totalRows: total,
-      });
-    },
+function runAutoBackupTick(): void {
+  if (isClientMode() || !db) return;
+  currentSettings = tryAutoBackupIfDue(
+    db,
+    appPaths.settingsPath,
+    currentSettings,
+    broadcastDataChanged,
   );
+}
 
-  sendProgress({
-    fileName,
-    stage: 'done',
-    processedRows: rows.length,
-    totalRows: rows.length,
-    message: `Selesai: ${fileName} (${rows.length.toLocaleString('id-ID')} baris)`,
-  });
-
-  return record;
+function getRuntimeContext(): RuntimeContextInfo {
+  const mode = currentSettings.server.mode;
+  const needsModeSelection = app.isPackaged && mode === null;
+  return {
+    runtime: mode === 'client' ? 'electron-client' : 'electron-host',
+    mode,
+    needsModeSelection,
+    hostUrl: currentSettings.server.hostUrl,
+    isPackaged: app.isPackaged,
+  };
 }
 
 function createWindow(): void {
@@ -137,7 +215,12 @@ function createWindow(): void {
   }
 
   mainWindow.on('close', (e) => {
-    if (!isQuitting && currentSettings?.backup.autoBackupEnabled && currentSettings?.backup.runInBackground) {
+    if (
+      !isQuitting &&
+      !isClientMode() &&
+      currentSettings?.backup.autoBackupEnabled &&
+      currentSettings?.backup.runInBackground
+    ) {
       e.preventDefault();
       mainWindow?.hide();
     }
@@ -150,12 +233,11 @@ function createWindow(): void {
 
 function setupTray(): void {
   if (tray) return;
-  // 16x16 solid blue PNG data URL for system tray icon
   const iconDataUrl =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAH0lEQVQ4T2NkYPj/n4EBCxg1gBQw6gYqGHUDFQw1AwC2vQIRsX9V2QAAAABJRU5ErkJggg==';
   const icon = nativeImage.createFromDataURL(iconDataUrl);
   tray = new Tray(icon);
-  tray.setToolTip('Inventory Report (Background Auto-Backup)');
+  tray.setToolTip('Inventory Report (Background Service)');
 
   const contextMenu = Menu.buildFromTemplate([
     {
@@ -173,12 +255,12 @@ function setupTray(): void {
       label: 'Backup Sekarang',
       click: () => {
         try {
-          if (currentSettings.backup.backupFolder) {
-            const result = runManualBackup(db, currentSettings);
-            currentSettings = saveSettings(settingsPath, result.updatedSettings);
+          if (!isClientMode() && db && currentSettings.backup.backupFolder) {
+            const res = executeManualBackup(db, appPaths.settingsPath, currentSettings, broadcastDataChanged);
+            currentSettings = res.settings;
           }
         } catch {
-          // Ignore tray manual backup error if folder missing
+          // Ignore tray backup errors
         }
       },
     },
@@ -203,16 +285,21 @@ function setupTray(): void {
   });
 }
 
-app.whenReady().then(() => {
-  const paths = resolveAppPaths({
+app.whenReady().then(async () => {
+  appPaths = resolveAppPaths({
     isPackaged: app.isPackaged,
     exePath: app.getPath('exe'),
     cwd: process.cwd(),
   });
 
-  settingsPath = paths.settingsPath;
-  currentSettings = loadSettings(settingsPath);
-  db = new SnapshotDatabase(paths.dbPath, paths.dataDir);
+  currentSettings = loadSettings(appPaths.settingsPath);
+
+  if (isClientMode()) {
+    ensureRemoteClient();
+  } else {
+    ensureHostDb();
+    await syncLanServerState();
+  }
 
   const updater = setupAutoUpdater(
     () => mainWindow,
@@ -221,51 +308,282 @@ app.whenReady().then(() => {
     },
   );
 
-  // IPC: Watch Folder & Upload
+  // Runtime & LAN Mode IPC
+  ipcMain.handle('app:runtimeContext', () => getRuntimeContext());
+
+  ipcMain.handle('app:setMode', async (_evt, mode: Exclude<AppMode, null>, hostUrl?: string) => {
+    const nextSettings: AppSettings = {
+      ...currentSettings,
+      server: {
+        ...currentSettings.server,
+        mode,
+        hostUrl: hostUrl !== undefined ? hostUrl.trim().replace(/\/+$/, '') : currentSettings.server.hostUrl,
+      },
+    };
+    currentSettings = saveSettings(appPaths.settingsPath, nextSettings);
+
+    if (mode === 'client') {
+      if (lanServer) {
+        await lanServer.stop();
+        lanServer = null;
+      }
+      if (db) {
+        db.close();
+        db = null;
+      }
+      ensureRemoteClient();
+    } else {
+      if (remoteClient) {
+        remoteClient.close();
+        remoteClient = null;
+      }
+      ensureHostDb();
+      await syncLanServerState();
+    }
+
+    return getRuntimeContext();
+  });
+
+  ipcMain.handle('server:status', () => {
+    if (lanServer) return lanServer.getStatus();
+    return {
+      running: false,
+      lanEnabled: currentSettings.server.lanEnabled,
+      port: currentSettings.server.port,
+      bindAddress: currentSettings.server.bindAddress,
+      urls: [],
+      ips: [],
+      connectedClients: 0,
+    } satisfies ServerLanStatus;
+  });
+
+  ipcMain.handle('server:toggleLan', async (_evt, enabled: boolean) => {
+    if (isClientMode()) {
+      throw new Error('Toggle Akses LAN hanya tersedia pada mode Host.');
+    }
+    requireHostAdmin();
+    currentSettings = saveSettings(appPaths.settingsPath, {
+      ...currentSettings,
+      server: {
+        ...currentSettings.server,
+        mode: currentSettings.server.mode ?? 'host',
+        lanEnabled: Boolean(enabled),
+      },
+    });
+    return syncLanServerState();
+  });
+
+  ipcMain.handle('server:scanHosts', () => scanLanHosts());
+
+  ipcMain.handle('server:pingHost', async (_evt, url: string) => {
+    const clean = url.trim().replace(/\/+$/, '');
+    const res = await fetch(`${clean}/api/ping`);
+    if (!res.ok) {
+      throw new Error(`Host tidak merespons (HTTP ${res.status})`);
+    }
+    return res.json();
+  });
+
+  ipcMain.handle('app:openExternal', async (_evt, url: string) => {
+    if (/^https?:\/\//i.test(url)) {
+      await shell.openExternal(url);
+    }
+  });
+
+  // Auth & User Management IPC
+  ipcMain.handle('auth:status', () => {
+    if (isClientMode()) {
+      return ensureRemoteClient().getAuthStatus();
+    }
+    return getAuthSessionStatus(ensureHostDb(), currentSettings.server.authToken);
+  });
+
+  ipcMain.handle('auth:setupAdmin', async (_evt, username: string, password: string) => {
+    if (isClientMode()) {
+      const res = await ensureRemoteClient().setupAdmin(username, password);
+      currentSettings = saveSettings(appPaths.settingsPath, {
+        ...currentSettings,
+        server: { ...currentSettings.server, authToken: res.token },
+      });
+      return res;
+    }
+    const res = setupInitialAdminAndLogin(ensureHostDb(), username, password, '127.0.0.1');
+    currentSettings = saveSettings(appPaths.settingsPath, {
+      ...currentSettings,
+      server: { ...currentSettings.server, authToken: res.token },
+    });
+    return res;
+  });
+
+  ipcMain.handle('auth:login', async (_evt, username: string, password: string) => {
+    if (isClientMode()) {
+      const res = await ensureRemoteClient().login(username, password);
+      currentSettings = saveSettings(appPaths.settingsPath, {
+        ...currentSettings,
+        server: { ...currentSettings.server, authToken: res.token },
+      });
+      return res;
+    }
+    const res = loginWithCredentials(ensureHostDb(), username, password, '127.0.0.1');
+    currentSettings = saveSettings(appPaths.settingsPath, {
+      ...currentSettings,
+      server: { ...currentSettings.server, authToken: res.token },
+    });
+    return res;
+  });
+
+  ipcMain.handle('auth:logout', async () => {
+    if (isClientMode()) {
+      await ensureRemoteClient().logout();
+    } else if (currentSettings.server.authToken) {
+      logoutByToken(ensureHostDb(), currentSettings.server.authToken, '127.0.0.1');
+    }
+    currentSettings = saveSettings(appPaths.settingsPath, {
+      ...currentSettings,
+      server: { ...currentSettings.server, authToken: undefined },
+    });
+  });
+
+  ipcMain.handle('users:list', () => {
+    if (isClientMode()) return ensureRemoteClient().listUsers();
+    requireHostAdmin();
+    return listUsers(ensureHostDb());
+  });
+
+  ipcMain.handle('users:create', (_evt, username: string, password: string, role: UserRole) => {
+    if (isClientMode()) return ensureRemoteClient().createUser(username, password, role);
+    const actor = requireHostAdmin();
+    return createUserAccount(ensureHostDb(), username, password, role, {
+      userId: actor.id,
+      username: actor.username,
+      clientIp: '127.0.0.1',
+    });
+  });
+
+  ipcMain.handle('users:resetPassword', async (_evt, userId: number, newPassword: string) => {
+    if (isClientMode()) {
+      await ensureRemoteClient().resetUserPassword(userId, newPassword);
+      return;
+    }
+    const actor = requireHostAdmin();
+    resetUserPassword(ensureHostDb(), userId, newPassword, {
+      userId: actor.id,
+      username: actor.username,
+      clientIp: '127.0.0.1',
+    });
+  });
+
+  ipcMain.handle('users:delete', async (_evt, userId: number) => {
+    if (isClientMode()) {
+      await ensureRemoteClient().deleteUser(userId);
+      return;
+    }
+    const actor = requireHostAdmin();
+    if (actor.id === userId) {
+      throw new Error('Tidak dapat menghapus akun yang sedang aktif digunakan.');
+    }
+    deleteUserAccount(ensureHostDb(), userId, {
+      userId: actor.id,
+      username: actor.username,
+      clientIp: '127.0.0.1',
+    });
+  });
+
+  ipcMain.handle(
+    'audit:query',
+    (_evt, search?: string, action?: string, page?: number, pageSize?: number) => {
+      if (isClientMode()) {
+        return ensureRemoteClient().queryAuditTrail(search, action, page, pageSize);
+      }
+      requireHostAdmin();
+      return queryAuditTrail(ensureHostDb(), search, action, page, pageSize);
+    },
+  );
+
+  // Watch Folder & Upload IPC
   ipcMain.handle('watch:scan', () => {
-    return scanWatchFolder(currentSettings.watchFolders, db);
+    if (isClientMode()) return ensureRemoteClient().scanWatchFolder();
+    return scanWatchFolders(currentSettings, ensureHostDb());
   });
 
   ipcMain.handle('watch:uploadFile', (_evt, filePath: string) => {
-    const record = processSingleUpload(filePath);
+    if (isClientMode()) return ensureRemoteClient().uploadHostFile(filePath);
+    const record = processSingleUpload(ensureHostDb(), filePath, {
+      callbacks: {
+        onProgress: broadcastProgress,
+        onDataChanged: broadcastDataChanged,
+      },
+    });
     if (currentSettings.backup.backupAfterUploadIfDue) {
-      tryAutoBackupIfDue();
+      runAutoBackupTick();
     }
     return record;
   });
 
   ipcMain.handle('watch:uploadBatch', (_evt, filePaths: string[]) => {
-    const uploaded: UploadedFileRecord[] = [];
-    const failed: Array<{ filePath: string; error: string }> = [];
-
-    for (const fp of filePaths) {
-      try {
-        uploaded.push(processSingleUpload(fp));
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Gagal upload file.';
-        failed.push({ filePath: fp, error: message });
-        sendProgress({
-          fileName: path.basename(fp),
-          stage: 'error',
-          processedRows: 0,
-          totalRows: 0,
-          message,
-        });
-      }
+    if (isClientMode()) return ensureRemoteClient().uploadHostBatch(filePaths);
+    const res = processBatchUpload(
+      ensureHostDb(),
+      filePaths.map((fp) => ({ filePath: fp })),
+      {
+        onProgress: broadcastProgress,
+        onDataChanged: broadcastDataChanged,
+      },
+    );
+    if (res.uploaded.length > 0 && currentSettings.backup.backupAfterUploadIfDue) {
+      runAutoBackupTick();
     }
-
-    if (uploaded.length > 0 && currentSettings.backup.backupAfterUploadIfDue) {
-      tryAutoBackupIfDue();
-    }
-
-    return { uploaded, failed };
+    return res;
   });
 
-  // IPC: Files & Snapshots
-  ipcMain.handle('files:list', () => db.getUploadedFiles());
-  ipcMain.handle('files:searchDateTags', (_evt, query: string) => db.searchFileDateTags(query));
-  ipcMain.handle('snapshots:query', (_evt, filters: SnapshotQueryFilters) => db.querySnapshots(filters));
-  ipcMain.handle('snapshots:filterOptions', () => db.getFilterOptions());
+  ipcMain.handle('watch:pickAndUploadFiles', async () => {
+    if (!mainWindow) return null;
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: 'Pilih File Snapshot (.xlsx, .xls, .csv, .tsv, .ods)',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Spreadsheet', extensions: ['xlsx', 'xls', 'csv', 'tsv', 'ods'] },
+      ],
+    });
+    if (picked.canceled || picked.filePaths.length === 0) return null;
+
+    if (isClientMode()) {
+      return ensureRemoteClient().uploadLocalFiles(picked.filePaths);
+    }
+    const res = processBatchUpload(
+      ensureHostDb(),
+      picked.filePaths.map((fp) => ({ filePath: fp })),
+      {
+        onProgress: broadcastProgress,
+        onDataChanged: broadcastDataChanged,
+      },
+    );
+    if (res.uploaded.length > 0 && currentSettings.backup.backupAfterUploadIfDue) {
+      runAutoBackupTick();
+    }
+    return res;
+  });
+
+  // Files & Snapshots IPC
+  ipcMain.handle('files:list', () => {
+    if (isClientMode()) return ensureRemoteClient().listUploadedFiles();
+    return listUploadedFiles(ensureHostDb());
+  });
+
+  ipcMain.handle('files:searchDateTags', (_evt, query: string) => {
+    if (isClientMode()) return ensureRemoteClient().searchFileDateTags(query);
+    return searchFileDateTags(ensureHostDb(), query);
+  });
+
+  ipcMain.handle('snapshots:query', (_evt, filters: SnapshotQueryFilters) => {
+    if (isClientMode()) return ensureRemoteClient().querySnapshots(filters);
+    return querySnapshots(ensureHostDb(), filters);
+  });
+
+  ipcMain.handle('snapshots:filterOptions', () => {
+    if (isClientMode()) return ensureRemoteClient().getFilterOptions();
+    return getFilterOptions(ensureHostDb());
+  });
 
   ipcMain.handle(
     'snapshots:export',
@@ -281,27 +599,40 @@ app.whenReady().then(() => {
       });
       if (result.canceled || !result.filePath) return null;
 
-      const rows = db.exportFilteredSnapshots(filters);
-      exportSnapshotsToFile(rows, result.filePath);
-      return { savedPath: result.filePath, count: rows.length };
+      if (isClientMode()) {
+        const format = path.extname(result.filePath).toLowerCase() === '.csv' ? 'csv' : 'xlsx';
+        const out = await ensureRemoteClient().exportSnapshotsBuffer(filters, format);
+        fs.writeFileSync(result.filePath, out.buffer);
+        return { savedPath: result.filePath, count: out.count };
+      }
+
+      return exportSnapshotsFile(ensureHostDb(), filters, result.filePath);
     },
   );
 
-  // IPC: History & Comparison
-  ipcMain.handle('history:item', (_evt, codeOrSku: string) => db.getItemHistory(codeOrSku));
+  // History & Comparison IPC
+  ipcMain.handle('history:item', (_evt, codeOrSku: string) => {
+    if (isClientMode()) return ensureRemoteClient().getItemHistory(codeOrSku);
+    return getItemHistory(ensureHostDb(), codeOrSku);
+  });
+
   ipcMain.handle(
     'compare:files',
-    (_evt, fileIdA: number, fileIdB: number, codeOrSkuFilter?: string) =>
-      db.compareSnapshots(fileIdA, fileIdB, codeOrSkuFilter),
+    (_evt, fileIdA: number, fileIdB: number, codeOrSkuFilter?: string) => {
+      if (isClientMode()) {
+        return ensureRemoteClient().compareSnapshots(fileIdA, fileIdB, codeOrSkuFilter);
+      }
+      return compareSnapshots(ensureHostDb(), fileIdA, fileIdB, codeOrSkuFilter);
+    },
   );
+
   ipcMain.handle(
     'compare:export',
     async (_evt, fileIdA: number, fileIdB: number, codeOrSkuFilter?: string) => {
       if (!mainWindow) return null;
-      const comparison = db.compareSnapshots(fileIdA, fileIdB, codeOrSkuFilter);
       const result = await dialog.showSaveDialog(mainWindow, {
         title: 'Export Hasil Perbandingan Snapshot',
-        defaultPath: `perbandingan_${comparison.fileA.file_name}_vs_${comparison.fileB.file_name}.xlsx`,
+        defaultPath: `perbandingan_snapshot_${new Date().toISOString().slice(0, 10)}.xlsx`,
         filters: [
           { name: 'Excel Workbook', extensions: ['xlsx'] },
           { name: 'CSV (Comma Delimited)', extensions: ['csv'] },
@@ -309,22 +640,76 @@ app.whenReady().then(() => {
       });
       if (result.canceled || !result.filePath) return null;
 
-      exportComparisonToFile(comparison.rows, result.filePath);
-      return { savedPath: result.filePath, count: comparison.rows.length };
+      if (isClientMode()) {
+        const format = path.extname(result.filePath).toLowerCase() === '.csv' ? 'csv' : 'xlsx';
+        const out = await ensureRemoteClient().exportComparisonBuffer(
+          fileIdA,
+          fileIdB,
+          codeOrSkuFilter,
+          format,
+        );
+        fs.writeFileSync(result.filePath, out.buffer);
+        return { savedPath: result.filePath, count: out.count };
+      }
+
+      return exportComparisonFile(ensureHostDb(), fileIdA, fileIdB, result.filePath, codeOrSkuFilter);
     },
   );
 
-  // IPC: Settings & Database
-  ipcMain.handle('settings:get', () => currentSettings);
-  ipcMain.handle('settings:save', (_evt, next: AppSettings) => {
-    currentSettings = saveSettings(settingsPath, next);
-    if (app.isPackaged) {
-      app.setLoginItemSettings({ openAtLogin: Boolean(currentSettings.backup.openAtLogin) });
+  // Settings & Database IPC
+  ipcMain.handle('settings:get', async () => {
+    if (isClientMode()) {
+      try {
+        const remote = await ensureRemoteClient().getRemoteSettings();
+        return {
+          ...remote,
+          server: {
+            ...remote.server,
+            mode: 'client',
+            hostUrl: currentSettings.server.hostUrl,
+          },
+        };
+      } catch {
+        return currentSettings;
+      }
     }
     return currentSettings;
   });
+
+  ipcMain.handle('settings:save', async (_evt, next: AppSettings) => {
+    if (isClientMode()) {
+      // Preserve local client hostUrl/mode while allowing host settings save if admin
+      const savedLocal = saveSettings(appPaths.settingsPath, {
+        ...currentSettings,
+        server: {
+          ...currentSettings.server,
+          mode: next.server?.mode ?? 'client',
+          hostUrl: next.server?.hostUrl ?? currentSettings.server.hostUrl,
+        },
+      });
+      currentSettings = savedLocal;
+      return savedLocal;
+    }
+
+    requireHostAdmin();
+    const prevPort = currentSettings.server.port;
+    const prevLan = currentSettings.server.lanEnabled;
+    currentSettings = updateSettings(appPaths.settingsPath, next, broadcastDataChanged);
+    if (app.isPackaged) {
+      app.setLoginItemSettings({ openAtLogin: Boolean(currentSettings.backup.openAtLogin) });
+    }
+    if (
+      prevPort !== currentSettings.server.port ||
+      prevLan !== currentSettings.server.lanEnabled
+    ) {
+      await syncLanServerState();
+    }
+    return currentSettings;
+  });
+
   ipcMain.handle('settings:pickFolder', async (_evt, title?: string) => {
-    if (!mainWindow) return null;
+    if (!mainWindow || isClientMode()) return null;
+    requireHostAdmin();
     const result = await dialog.showOpenDialog(mainWindow, {
       title: title ?? 'Pilih Folder',
       properties: ['openDirectory', 'createDirectory'],
@@ -333,22 +718,47 @@ app.whenReady().then(() => {
     return result.filePaths[0];
   });
 
-  ipcMain.handle('db:info', () => db.getDatabaseInfo());
+  ipcMain.handle('db:info', async () => {
+    if (isClientMode()) {
+      const info = await ensureRemoteClient().getInfo();
+      return info.dbInfo;
+    }
+    return getDatabaseInfo(ensureHostDb());
+  });
+
   ipcMain.handle('db:openFolder', async () => {
-    await shell.openPath(paths.dataDir);
+    if (!isClientMode()) {
+      requireHostAdmin();
+      await shell.openPath(appPaths.dataDir);
+    }
   });
 
-  // IPC: Backup
+  // Backup IPC
   ipcMain.handle('backup:runNow', () => {
-    const result = runManualBackup(db, currentSettings);
-    currentSettings = saveSettings(settingsPath, result.updatedSettings);
-    return { backupFile: result.backupFile, settings: currentSettings };
+    if (isClientMode()) return ensureRemoteClient().runManualBackup();
+    requireHostAdmin();
+    const res = executeManualBackup(
+      ensureHostDb(),
+      appPaths.settingsPath,
+      currentSettings,
+      broadcastDataChanged,
+    );
+    currentSettings = res.settings;
+    return res;
   });
-  ipcMain.handle('backup:list', () => listBackupFiles(currentSettings.backup.backupFolder));
 
-  // IPC: Pendataan Genre
+  ipcMain.handle('backup:list', () => {
+    if (isClientMode()) return ensureRemoteClient().listBackups();
+    requireHostAdmin();
+    return listBackups(currentSettings.backup.backupFolder);
+  });
+
+  // Genre & Report IPC
   ipcMain.handle('genre:previewImport', async () => {
     if (!mainWindow) return null;
+    if (!isClientMode()) {
+      requireHostAdmin();
+    }
     const picked = await dialog.showOpenDialog(mainWindow, {
       title: 'Pilih File Excel Pendataan Genre',
       properties: ['openFile'],
@@ -359,117 +769,113 @@ app.whenReady().then(() => {
     if (picked.canceled || picked.filePaths.length === 0) return null;
 
     const filePath = picked.filePaths[0];
-    const items = parseGenreFile(filePath);
-    if (items.length === 0) {
-      throw new Error('Tidak ditemukan data genre yang valid pada file tersebut.');
+    if (isClientMode()) {
+      return ensureRemoteClient().previewGenreFromLocalFile(filePath);
     }
-
-    return db.previewGenreImport(path.basename(filePath), filePath, items);
+    return previewGenreImportFromFile(ensureHostDb(), filePath);
   });
 
-  ipcMain.handle('genre:confirmImport', (_evt, filePath: string) => {
-    if (!fs.existsSync(filePath)) {
-      throw new Error('File Excel genre tidak ditemukan.');
+  ipcMain.handle('genre:confirmImport', (_evt, filePath: string, fileName?: string) => {
+    if (isClientMode()) {
+      return ensureRemoteClient().confirmGenreImport(filePath, fileName);
     }
-    const items = parseGenreFile(filePath);
-    if (items.length === 0) {
-      throw new Error('Tidak ditemukan data genre yang valid pada file tersebut.');
-    }
-    const summary = db.replaceGenreMappings(items);
-    return {
-      fileName: path.basename(filePath),
-      totalGenres: summary.totalGenres,
-      totalGroups: summary.totalGroups,
-      updatedAt: summary.updatedAt,
-    };
+    requireHostAdmin();
+    return confirmGenreImportFromFile(ensureHostDb(), filePath, fileName, broadcastDataChanged);
   });
 
   ipcMain.handle(
     'genre:query',
-    (_evt, search?: string, kelompok?: string, page?: number, pageSize?: number) =>
-      db.queryGenreMappings(search, kelompok, page, pageSize),
+    (_evt, search?: string, kelompok?: string, page?: number, pageSize?: number) => {
+      if (isClientMode()) {
+        return ensureRemoteClient().queryGenreMappings(search, kelompok, page, pageSize);
+      }
+      return queryGenreMappings(ensureHostDb(), search, kelompok, page, pageSize);
+    },
   );
 
-  // IPC: Laporan
-  ipcMain.handle('report:genre', (_evt, filter) => db.getGenreReport(filter));
-
-  // IPC: Secret Change Logs (session-protected in main process)
-  ipcMain.handle('logs:authStatus', () => ({
-    isConfigured: db.hasAdminAuth(),
-    isAuthenticated: logsSession.authenticated,
-    username: logsSession.username,
-  }));
-
-  ipcMain.handle('logs:setupAuth', (_evt, username: string, password: string) => {
-    db.setupAdminAuth(username, password);
-    logsSession = { authenticated: true, username: username.trim() };
-    return {
-      isConfigured: true,
-      isAuthenticated: true,
-      username: logsSession.username,
-    };
+  ipcMain.handle('report:genre', (_evt, filter) => {
+    if (isClientMode()) return ensureRemoteClient().getGenreReport(filter);
+    return getGenreReport(ensureHostDb(), filter);
   });
 
-  ipcMain.handle('logs:login', (_evt, username: string, password: string) => {
-    const ok = db.verifyAdminAuth(username, password);
-    if (!ok) {
-      logsSession = { authenticated: false, username: null };
-      throw new Error('Username atau password salah.');
-    }
-    logsSession = { authenticated: true, username: username.trim() };
-    return {
-      isConfigured: true,
-      isAuthenticated: true,
-      username: logsSession.username,
-    };
+  // Change Logs IPC (automatically follows active admin session)
+  ipcMain.handle('logs:authStatus', () => {
+    if (isClientMode()) return ensureRemoteClient().getLogsAuthStatus();
+    const user = getHostAuthUser();
+    return getLogsAuthStatus(ensureHostDb(), {
+      authenticated: Boolean(user && user.role === 'admin'),
+      username: user?.username ?? null,
+    });
+  });
+
+  ipcMain.handle('logs:setupAuth', async (_evt, username: string, password: string) => {
+    if (isClientMode()) return ensureRemoteClient().setupLogsAuth(username, password);
+    requireHostAdmin();
+    return setupLogsAuth(ensureHostDb(), username, password);
+  });
+
+  ipcMain.handle('logs:login', async (_evt, username: string, password: string) => {
+    if (isClientMode()) return ensureRemoteClient().loginLogs(username, password);
+    return loginLogs(ensureHostDb(), username, password);
   });
 
   ipcMain.handle('logs:logout', () => {
-    logsSession = { authenticated: false, username: null };
-    return {
-      isConfigured: db.hasAdminAuth(),
-      isAuthenticated: false,
-      username: null,
-    };
+    if (isClientMode()) {
+      return ensureRemoteClient().getLogsAuthStatus();
+    }
+    const user = getHostAuthUser();
+    return getLogsAuthStatus(ensureHostDb(), {
+      authenticated: Boolean(user && user.role === 'admin'),
+      username: user?.username ?? null,
+    });
   });
 
   ipcMain.handle(
     'logs:changePassword',
     (_evt, currentPassword: string, newUsername: string, newPassword: string) => {
-      if (!logsSession.authenticated) {
-        throw new Error('Akses ditolak.');
+      if (isClientMode()) {
+        return ensureRemoteClient().changeLogsPassword(currentPassword, newUsername, newPassword);
       }
-      const ok = db.changeAdminPassword(currentPassword, newUsername, newPassword);
-      if (!ok) {
-        throw new Error('Password saat ini salah.');
-      }
-      logsSession = { authenticated: true, username: newUsername.trim() };
-      return {
-        isConfigured: true,
-        isAuthenticated: true,
-        username: logsSession.username,
-      };
+      requireHostAdmin();
+      return changeLogsPassword(
+        ensureHostDb(),
+        true,
+        currentPassword,
+        newUsername,
+        newPassword,
+      );
     },
   );
 
   ipcMain.handle(
     'logs:query',
     (_evt, search?: string, actionType?: string, page?: number, pageSize?: number) => {
-      if (!logsSession.authenticated) {
-        throw new Error('Akses ditolak: silakan login terlebih dahulu.');
+      if (isClientMode()) {
+        return ensureRemoteClient().queryChangeLogs(search, actionType, page, pageSize);
       }
-      return db.queryChangeLogs(search, actionType, page, pageSize);
+      requireHostAdmin();
+      return queryChangeLogs(
+        ensureHostDb(),
+        true,
+        search,
+        actionType,
+        page,
+        pageSize,
+      );
     },
   );
 
-  // IPC: Auto-Update
+  // Auto-Update IPC (Host-only in practice)
   ipcMain.handle('update:check', async () => {
+    if (isClientMode()) return;
     await updater.checkForUpdates();
     if (lastUpdateStatus.status !== 'idle' && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('update:status', lastUpdateStatus);
     }
   });
-  ipcMain.handle('update:quitAndInstall', () => updater.quitAndInstall());
+  ipcMain.handle('update:quitAndInstall', () => {
+    if (!isClientMode()) updater.quitAndInstall();
+  });
   ipcMain.handle('app:version', () => app.getVersion());
 
   createWindow();
@@ -479,14 +885,12 @@ app.whenReady().then(() => {
     app.setLoginItemSettings({ openAtLogin: Boolean(currentSettings.backup.openAtLogin) });
   }
 
-  // Check auto-backup on startup and every 1 minute to match scheduleTime (HH:mm)
-  tryAutoBackupIfDue();
+  runAutoBackupTick();
   autoBackupTimer = setInterval(() => {
-    tryAutoBackupIfDue();
+    runAutoBackupTick();
   }, 60 * 1000);
 
-  // Check for updates automatically on startup when packaged
-  if (app.isPackaged) {
+  if (app.isPackaged && !isClientMode()) {
     void updater.checkForUpdates();
   }
 });
@@ -495,9 +899,10 @@ app.on('before-quit', () => {
   isQuitting = true;
 });
 
-app.on('window-all-closed', () => {
+app.on('window-all-closed', async () => {
   if (
     !isQuitting &&
+    !isClientMode() &&
     currentSettings?.backup.autoBackupEnabled &&
     currentSettings?.backup.runInBackground
   ) {
@@ -511,8 +916,17 @@ app.on('window-all-closed', () => {
     tray.destroy();
     tray = null;
   }
+  if (remoteClient) {
+    remoteClient.close();
+    remoteClient = null;
+  }
+  if (lanServer) {
+    await lanServer.stop();
+    lanServer = null;
+  }
   if (db) {
     db.close();
+    db = null;
   }
   if (process.platform !== 'darwin') {
     app.quit();

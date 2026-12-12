@@ -1,19 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Database,
   FileBarChart2,
   FolderSearch,
+  Globe,
   History,
+  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
   Tags,
 } from 'lucide-react';
-import type { AppSettings, LogsAuthStatus } from '../shared/types';
-import { ChangeLogsModal } from './components/ChangeLogsModal';
+import type {
+  AppSettings,
+  AuthSessionStatus,
+  RuntimeContextInfo,
+  ServerLanStatus,
+} from '../shared/types';
 import { CompareTab } from './components/CompareTab';
+import { FirstRunModeScreen } from './components/FirstRunModeScreen';
 import { GenreTab, type GenreCacheState } from './components/GenreTab';
+import { LoginScreen } from './components/LoginScreen';
 import { LogsTab } from './components/LogsTab';
 import { ReportTab } from './components/ReportTab';
 import { SettingsTab } from './components/SettingsTab';
@@ -25,38 +33,83 @@ type TabKey = 'watch' | 'snapshots' | 'compare' | 'genre' | 'report' | 'settings
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabKey>('watch');
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [showLogsAuthModal, setShowLogsAuthModal] = useState(false);
-  const [logsAuth, setLogsAuth] = useState<{ authenticated: boolean; username: string | null }>({
-    authenticated: false,
-    username: null,
-  });
+
+  const [runtimeContext, setRuntimeContext] = useState<RuntimeContextInfo | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthSessionStatus | null>(null);
+  const [lanStatus, setLanStatus] = useState<ServerLanStatus | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [genreCache, setGenreCache] = useState<GenreCacheState | null>(null);
   const [genreCacheVersion, setGenreCacheVersion] = useState(0);
 
-  useEffect(() => {
-    void window.electronAPI.getSettings().then(setSettings);
+  const loadAppState = useCallback(async () => {
+    const [ctx, auth] = await Promise.all([
+      window.electronAPI.getRuntimeContext(),
+      window.electronAPI.getAuthStatus(),
+    ]);
+    setRuntimeContext(ctx);
+    setAuthStatus(auth);
+
+    const canLoadWorkspace = !ctx.needsModeSelection && auth.authenticated;
+
+    if (canLoadWorkspace) {
+      const [loadedSettings, loadedLan] = await Promise.all([
+        window.electronAPI.getSettings(),
+        window.electronAPI.getLanStatus().catch(() => null),
+      ]);
+      setSettings(loadedSettings);
+      setLanStatus(loadedLan);
+    } else {
+      setSettings(null);
+      setLanStatus(null);
+    }
   }, []);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l') {
-        e.preventDefault();
-        if (logsAuth.authenticated) {
-          setActiveTab('logs');
-        } else {
-          setShowLogsAuthModal(true);
-        }
+    void loadAppState();
+  }, [loadAppState]);
+
+  useEffect(() => {
+    const unsub = window.electronAPI.onDataChanged((evt) => {
+      setRefreshToken((n) => n + 1);
+      if (evt.scope === 'genre') {
+        setGenreCache(null);
+        setGenreCacheVersion((v) => v + 1);
       }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [logsAuth.authenticated]);
+      if (evt.scope === 'settings' || evt.scope === 'backup') {
+        void window.electronAPI.getSettings().then(setSettings).catch(() => {});
+        void window.electronAPI.getLanStatus().then(setLanStatus).catch(() => {});
+      }
+    });
+    return unsub;
+  }, []);
+
+  const isAdmin = authStatus?.user?.role === 'admin';
+
+  useEffect(() => {
+    if (activeTab === 'logs' && !isAdmin) {
+      setActiveTab('watch');
+    }
+  }, [activeTab, isAdmin]);
 
   const handleSaveSettings = async (next: AppSettings) => {
     const saved = await window.electronAPI.saveSettings(next);
     setSettings(saved);
+    const updatedLan = await window.electronAPI.getLanStatus().catch(() => null);
+    setLanStatus(updatedLan);
+  };
+
+  const handleToggleLan = async (enabled: boolean) => {
+    const updated = await window.electronAPI.toggleLanServer(enabled);
+    setLanStatus(updated);
+    const latestSettings = await window.electronAPI.getSettings();
+    setSettings(latestSettings);
+  };
+
+  const handleSwitchMode = async (mode: 'host' | 'client', hostUrl?: string) => {
+    await window.electronAPI.setAppMode(mode, hostUrl);
+    setActiveTab('watch');
+    await loadAppState();
   };
 
   const handleUploadComplete = async () => {
@@ -64,6 +117,42 @@ export const App: React.FC = () => {
     setSettings(latestSettings);
     setRefreshToken((n) => n + 1);
   };
+
+  const handleLogout = async () => {
+    await window.electronAPI.logoutUser();
+    setActiveTab('watch');
+    await loadAppState();
+  };
+
+  if (!runtimeContext || !authStatus) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-slate-100 p-6 text-sm text-slate-600">
+        Memuat konfigurasi aplikasi...
+      </div>
+    );
+  }
+
+  if (runtimeContext.needsModeSelection) {
+    return (
+      <FirstRunModeScreen
+        initialHostUrl={runtimeContext.hostUrl}
+        onModeSelected={loadAppState}
+      />
+    );
+  }
+
+  if (!authStatus.authenticated || !authStatus.user) {
+    return (
+      <LoginScreen
+        runtimeContext={runtimeContext}
+        authStatus={authStatus}
+        onAuthenticated={async () => {
+          await loadAppState();
+        }}
+        onHostChanged={loadAppState}
+      />
+    );
+  }
 
   const navItems: Array<{
     key: TabKey;
@@ -103,11 +192,11 @@ export const App: React.FC = () => {
     },
     {
       key: 'settings',
-      label: 'Pengaturan & Backup',
-      subtitle: 'Database, backup & update',
+      label: isAdmin ? 'Pengaturan & Backup' : 'Pengaturan',
+      subtitle: isAdmin ? 'Database, LAN, akun & backup' : 'Informasi sesi & aplikasi',
       icon: <Settings className="h-4 w-4 shrink-0" />,
     },
-    ...(logsAuth.authenticated
+    ...(isAdmin
       ? [
           {
             key: 'logs' as TabKey,
@@ -120,6 +209,15 @@ export const App: React.FC = () => {
   ];
 
   const activeNav = navItems.find((item) => item.key === activeTab);
+
+  const sidebarModeLabel =
+    runtimeContext.runtime === 'electron-host'
+      ? lanStatus?.running
+        ? `Host LAN :${lanStatus.port}`
+        : 'Host SQLite Lokal'
+      : runtimeContext.runtime === 'electron-client'
+        ? 'Client Terhubung Host'
+        : 'Web Client LAN';
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-100 text-slate-900 print:h-auto print:overflow-visible">
@@ -144,7 +242,7 @@ export const App: React.FC = () => {
                   <h1 className="text-sm font-bold tracking-tight text-slate-900">
                     Inventory Report
                   </h1>
-                  <p className="text-[11px] text-slate-500">SQLite Lokal</p>
+                  <p className="text-[11px] text-slate-500">{sidebarModeLabel}</p>
                 </div>
               </div>
               <button
@@ -206,10 +304,36 @@ export const App: React.FC = () => {
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden print:overflow-visible">
-        <header className="no-print flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-6 py-3.5">
+        <header className="no-print flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3.5">
           <div>
             <h2 className="text-base font-semibold text-slate-900">{activeNav?.label}</h2>
             <p className="text-xs text-slate-500">{activeNav?.subtitle}</p>
+          </div>
+
+          <div className="flex items-center gap-2.5 text-xs">
+            {runtimeContext.runtime === 'electron-host' && lanStatus?.running && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-medium text-emerald-800 hover:bg-emerald-100"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                LAN Aktif :{lanStatus.port} ({lanStatus.connectedClients} client)
+              </button>
+            )}
+
+            <span className="text-slate-600">
+              Masuk sebagai <strong className="text-slate-900">{authStatus.user.username}</strong>{' '}
+              ({authStatus.user.role})
+            </span>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Keluar
+            </button>
           </div>
         </header>
 
@@ -223,6 +347,8 @@ export const App: React.FC = () => {
               {activeTab === 'watch' && (
                 <WatchTab
                   watchFolders={settings.watchFolders}
+                  runtimeContext={runtimeContext}
+                  refreshToken={refreshToken}
                   onUploadComplete={handleUploadComplete}
                 />
               )}
@@ -232,6 +358,8 @@ export const App: React.FC = () => {
                 <GenreTab
                   cache={genreCache}
                   cacheVersion={genreCacheVersion}
+                  runtimeContext={runtimeContext}
+                  canImport={isAdmin}
                   onUpdateCache={setGenreCache}
                   onGenreDataChanged={() => {
                     setGenreCache(null);
@@ -245,36 +373,22 @@ export const App: React.FC = () => {
                   settings={settings}
                   onSaveSettings={handleSaveSettings}
                   refreshToken={refreshToken}
-                  isAdmin={logsAuth.authenticated}
+                  isAdmin={isAdmin}
+                  runtimeContext={runtimeContext}
+                  authStatus={authStatus}
+                  lanStatus={lanStatus}
+                  onToggleLan={handleToggleLan}
+                  onSwitchMode={handleSwitchMode}
+                  onAuthUpdated={loadAppState}
                 />
               )}
-              {activeTab === 'logs' && logsAuth.authenticated && (
-                <LogsTab
-                  username={logsAuth.username}
-                  onUsernameUpdated={(nextUser) =>
-                    setLogsAuth((prev) => ({ ...prev, username: nextUser }))
-                  }
-                  onLockAndClose={async () => {
-                    await window.electronAPI.logoutLogs();
-                    setLogsAuth({ authenticated: false, username: null });
-                    setActiveTab('watch');
-                  }}
-                />
+              {activeTab === 'logs' && isAdmin && (
+                <LogsTab currentUser={authStatus.user} refreshToken={refreshToken} />
               )}
             </>
           )}
         </main>
       </div>
-
-      <ChangeLogsModal
-        open={showLogsAuthModal}
-        onClose={() => setShowLogsAuthModal(false)}
-        onAuthenticated={(status: LogsAuthStatus) => {
-          setShowLogsAuthModal(false);
-          setLogsAuth({ authenticated: true, username: status.username });
-          setActiveTab('logs');
-        }}
-      />
     </div>
   );
 };
