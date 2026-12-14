@@ -1,10 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  AppMode,
   AppSettings,
+  AuditTrailQueryResult,
+  AuthLoginResponse,
+  AuthSessionStatus,
   BackupFileInfo,
   ChangeLogQueryResult,
   ComparisonResult,
   DatabaseInfo,
+  DataChangedEvent,
+  DiscoveredHost,
   FilterOptionsResult,
   GenreImportPreview,
   GenreImportResult,
@@ -13,22 +19,57 @@ import type {
   GenreReportResult,
   ItemHistoryRow,
   LogsAuthStatus,
+  RuntimeContextInfo,
+  ServerLanStatus,
   SnapshotQueryFilters,
   SnapshotQueryResult,
   UpdateStatusEvent,
   UploadedFileRecord,
   UploadProgressEvent,
+  UserRecord,
+  UserRole,
   WatchFolderFile,
 } from '../shared/types';
 
 export interface ElectronAPI {
+  // Runtime & LAN Mode
+  getRuntimeContext: () => Promise<RuntimeContextInfo>;
+  setAppMode: (mode: Exclude<AppMode, null>, hostUrl?: string) => Promise<RuntimeContextInfo>;
+  getLanStatus: () => Promise<ServerLanStatus>;
+  toggleLanServer: (enabled: boolean) => Promise<ServerLanStatus>;
+  scanLanHosts: () => Promise<DiscoveredHost[]>;
+  pingHost: (url: string) => Promise<{ name: string; version: string; mode: string; lanEnabled: boolean }>;
+  openExternalUrl: (url: string) => Promise<void>;
+  onDataChanged: (cb: (event: DataChangedEvent) => void) => () => void;
+
+  // Auth & User Management
+  getAuthStatus: () => Promise<AuthSessionStatus>;
+  setupFirstAdmin: (username: string, password: string) => Promise<AuthLoginResponse>;
+  loginUser: (username: string, password: string) => Promise<AuthLoginResponse>;
+  logoutUser: () => Promise<void>;
+  listUsers: () => Promise<UserRecord[]>;
+  createUser: (username: string, password: string, role: UserRole) => Promise<UserRecord>;
+  resetUserPassword: (userId: number, newPassword: string) => Promise<void>;
+  deleteUser: (userId: number) => Promise<void>;
+  queryAuditTrail: (
+    search?: string,
+    action?: string,
+    page?: number,
+    pageSize?: number,
+  ) => Promise<AuditTrailQueryResult>;
+
+  // Watch & Upload
   scanWatchFolder: () => Promise<WatchFolderFile[]>;
   uploadFile: (filePath: string) => Promise<UploadedFileRecord>;
   uploadBatch: (
     filePaths: string[],
   ) => Promise<{ uploaded: UploadedFileRecord[]; failed: Array<{ filePath: string; error: string }> }>;
+  uploadPickedOrBrowserFiles: (
+    files?: File[],
+  ) => Promise<{ uploaded: UploadedFileRecord[]; failed: Array<{ filePath: string; error: string }> } | null>;
   onUploadProgress: (cb: (event: UploadProgressEvent) => void) => () => void;
 
+  // Snapshots & History
   listUploadedFiles: () => Promise<UploadedFileRecord[]>;
   searchFileDateTags: (query: string) => Promise<string[]>;
   querySnapshots: (filters: SnapshotQueryFilters) => Promise<SnapshotQueryResult>;
@@ -49,6 +90,7 @@ export interface ElectronAPI {
     codeOrSkuFilter?: string,
   ) => Promise<{ savedPath: string; count: number } | null>;
 
+  // Settings & Database
   getSettings: () => Promise<AppSettings>;
   saveSettings: (settings: AppSettings) => Promise<AppSettings>;
   pickFolder: (title?: string) => Promise<string | null>;
@@ -59,8 +101,9 @@ export interface ElectronAPI {
   runManualBackup: () => Promise<{ backupFile: BackupFileInfo; settings: AppSettings }>;
   listBackups: () => Promise<BackupFileInfo[]>;
 
-  previewGenreImport: () => Promise<GenreImportPreview | null>;
-  confirmGenreImport: (filePath: string) => Promise<GenreImportResult>;
+  // Genre & Report
+  previewGenreImport: (browserFile?: File) => Promise<GenreImportPreview | null>;
+  confirmGenreImport: (filePath: string, fileName?: string) => Promise<GenreImportResult>;
   queryGenreMappings: (
     search?: string,
     kelompok?: string,
@@ -69,6 +112,7 @@ export interface ElectronAPI {
   ) => Promise<GenreQueryResult>;
   getGenreReport: (filter: GenreReportFilter) => Promise<GenreReportResult>;
 
+  // Logs
   getLogsAuthStatus: () => Promise<LogsAuthStatus>;
   setupLogsAuth: (username: string, password: string) => Promise<LogsAuthStatus>;
   loginLogs: (username: string, password: string) => Promise<LogsAuthStatus>;
@@ -85,6 +129,7 @@ export interface ElectronAPI {
     pageSize?: number,
   ) => Promise<ChangeLogQueryResult>;
 
+  // Updater & App
   checkForUpdates: () => Promise<void>;
   quitAndInstallUpdate: () => Promise<void>;
   onUpdateStatus: (cb: (event: UpdateStatusEvent) => void) => () => void;
@@ -92,9 +137,35 @@ export interface ElectronAPI {
 }
 
 const api: ElectronAPI = {
+  getRuntimeContext: () => ipcRenderer.invoke('app:runtimeContext'),
+  setAppMode: (mode, hostUrl) => ipcRenderer.invoke('app:setMode', mode, hostUrl),
+  getLanStatus: () => ipcRenderer.invoke('server:status'),
+  toggleLanServer: (enabled) => ipcRenderer.invoke('server:toggleLan', enabled),
+  scanLanHosts: () => ipcRenderer.invoke('server:scanHosts'),
+  pingHost: (url) => ipcRenderer.invoke('server:pingHost', url),
+  openExternalUrl: (url) => ipcRenderer.invoke('app:openExternal', url),
+  onDataChanged: (cb) => {
+    const handler = (_: unknown, payload: DataChangedEvent) => cb(payload);
+    ipcRenderer.on('data:changed', handler);
+    return () => ipcRenderer.removeListener('data:changed', handler);
+  },
+
+  getAuthStatus: () => ipcRenderer.invoke('auth:status'),
+  setupFirstAdmin: (username, password) => ipcRenderer.invoke('auth:setupAdmin', username, password),
+  loginUser: (username, password) => ipcRenderer.invoke('auth:login', username, password),
+  logoutUser: () => ipcRenderer.invoke('auth:logout'),
+  listUsers: () => ipcRenderer.invoke('users:list'),
+  createUser: (username, password, role) => ipcRenderer.invoke('users:create', username, password, role),
+  resetUserPassword: (userId, newPassword) =>
+    ipcRenderer.invoke('users:resetPassword', userId, newPassword),
+  deleteUser: (userId) => ipcRenderer.invoke('users:delete', userId),
+  queryAuditTrail: (search, action, page, pageSize) =>
+    ipcRenderer.invoke('audit:query', search, action, page, pageSize),
+
   scanWatchFolder: () => ipcRenderer.invoke('watch:scan'),
   uploadFile: (filePath) => ipcRenderer.invoke('watch:uploadFile', filePath),
   uploadBatch: (filePaths) => ipcRenderer.invoke('watch:uploadBatch', filePaths),
+  uploadPickedOrBrowserFiles: () => ipcRenderer.invoke('watch:pickAndUploadFiles'),
   onUploadProgress: (cb) => {
     const handler = (_: unknown, payload: UploadProgressEvent) => cb(payload);
     ipcRenderer.on('watch:progress', handler);
@@ -124,7 +195,8 @@ const api: ElectronAPI = {
   listBackups: () => ipcRenderer.invoke('backup:list'),
 
   previewGenreImport: () => ipcRenderer.invoke('genre:previewImport'),
-  confirmGenreImport: (filePath) => ipcRenderer.invoke('genre:confirmImport', filePath),
+  confirmGenreImport: (filePath, fileName) =>
+    ipcRenderer.invoke('genre:confirmImport', filePath, fileName),
   queryGenreMappings: (search, kelompok, page, pageSize) =>
     ipcRenderer.invoke('genre:query', search, kelompok, page, pageSize),
   getGenreReport: (filter) => ipcRenderer.invoke('report:genre', filter),

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
   SNAPSHOT_COLUMNS,
+  type AuditTrailQueryResult,
+  type AuditTrailRecord,
   type ChangeLogQueryResult,
   type ChangeLogRecord,
   type ComparisonDiffRow,
@@ -21,6 +23,8 @@ import {
   type SnapshotQueryFilters,
   type SnapshotQueryResult,
   type UploadedFileRecord,
+  type UserRecord,
+  type UserRole,
 } from '../shared/types';
 
 export type SnapshotInsertRow = {
@@ -55,7 +59,7 @@ export interface UpsertFileInput {
 
 type SqlParam = string | number | bigint | Uint8Array | null;
 
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
 
 export class SnapshotDatabase {
   public readonly db: DatabaseSync;
@@ -151,10 +155,73 @@ export class SnapshotDatabase {
         password_salt TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'operator',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+
+      CREATE TABLE IF NOT EXISTS audit_trail (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        username TEXT,
+        action TEXT NOT NULL,
+        detail TEXT,
+        client_ip TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_audit_trail_created_at ON audit_trail(created_at DESC);
     `);
+
+    this.migrateAdminAuthToUsers();
 
     if (currentVersion < CURRENT_SCHEMA_VERSION) {
       this.db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
+    }
+  }
+
+  private migrateAdminAuthToUsers(): void {
+    const usersCount = (
+      this.db.prepare('SELECT COUNT(*) AS c FROM users').get() as unknown as { c: number }
+    ).c;
+    if (usersCount > 0) return;
+
+    const adminRow = this.db
+      .prepare('SELECT username, password_hash, password_salt, updated_at FROM admin_auth WHERE id = 1')
+      .get() as unknown as
+      | { username: string; password_hash: string; password_salt: string; updated_at: string }
+      | undefined;
+
+    if (adminRow) {
+      const nowIso = new Date().toISOString();
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO users (username, password_hash, password_salt, role, created_at, updated_at)
+           VALUES (?, ?, ?, 'admin', ?, ?)`,
+        )
+        .run(
+          adminRow.username,
+          adminRow.password_hash,
+          adminRow.password_salt,
+          adminRow.updated_at || nowIso,
+          adminRow.updated_at || nowIso,
+        );
     }
   }
 
@@ -914,12 +981,22 @@ export class SnapshotDatabase {
 
     const salt = crypto.randomBytes(16).toString('hex');
     const hash = this.hashPassword(password, salt);
+    const nowIso = new Date().toISOString();
     this.db
       .prepare(
         `INSERT INTO admin_auth (id, username, password_hash, password_salt, updated_at)
          VALUES (1, ?, ?, ?, ?)`,
       )
-      .run(cleanUser, hash, salt, new Date().toISOString());
+      .run(cleanUser, hash, salt, nowIso);
+
+    if (!this.hasAnyUsers()) {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO users (username, password_hash, password_salt, role, created_at, updated_at)
+           VALUES (?, ?, ?, 'admin', ?, ?)`,
+        )
+        .run(cleanUser, hash, salt, nowIso, nowIso);
+    }
   }
 
   verifyAdminAuth(username: string, password: string): boolean {
@@ -929,7 +1006,10 @@ export class SnapshotDatabase {
       | { username: string; password_hash: string; password_salt: string }
       | undefined;
 
-    if (!row) return false;
+    if (!row) {
+      const user = this.verifyUserCredentials(username, password);
+      return Boolean(user && user.role === 'admin');
+    }
     if (row.username !== username.trim()) return false;
 
     const candidateHex = this.hashPassword(password, row.password_salt);
@@ -961,12 +1041,270 @@ export class SnapshotDatabase {
 
     const nextSalt = crypto.randomBytes(16).toString('hex');
     const nextHash = this.hashPassword(newPassword, nextSalt);
+    const nowIso = new Date().toISOString();
     this.db
       .prepare(
         'UPDATE admin_auth SET username = ?, password_hash = ?, password_salt = ?, updated_at = ? WHERE id = 1',
       )
-      .run(cleanUser, nextHash, nextSalt, new Date().toISOString());
+      .run(cleanUser, nextHash, nextSalt, nowIso);
+
+    this.db
+      .prepare(
+        `UPDATE users SET username = ?, password_hash = ?, password_salt = ?, updated_at = ?
+         WHERE username = ? AND role = 'admin'`,
+      )
+      .run(cleanUser, nextHash, nextSalt, nowIso, row.username);
     return true;
+  }
+
+  hasAnyUsers(): boolean {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS c FROM users')
+      .get() as unknown as { c: number };
+    return row.c > 0;
+  }
+
+  setupFirstAdminUser(username: string, password: string): UserRecord {
+    if (this.hasAnyUsers()) {
+      throw new Error('Akun admin awal sudah terdaftar.');
+    }
+    const created = this.createUser(username, password, 'admin');
+    if (!this.hasAdminAuth()) {
+      const row = this.db
+        .prepare('SELECT username, password_hash, password_salt, updated_at FROM users WHERE id = ?')
+        .get(created.id) as unknown as {
+          username: string;
+          password_hash: string;
+          password_salt: string;
+          updated_at: string;
+        };
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO admin_auth (id, username, password_hash, password_salt, updated_at)
+           VALUES (1, ?, ?, ?, ?)`,
+        )
+        .run(row.username, row.password_hash, row.password_salt, row.updated_at);
+    }
+    return created;
+  }
+
+  createUser(username: string, password: string, role: UserRole = 'operator'): UserRecord {
+    const cleanUser = username.trim();
+    if (!cleanUser || password.length < 4) {
+      throw new Error('Username wajib diisi dan password minimal 4 karakter.');
+    }
+    if (role !== 'admin' && role !== 'operator') {
+      throw new Error('Role tidak valid.');
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = this.hashPassword(password, salt);
+    const nowIso = new Date().toISOString();
+
+    const result = this.db
+      .prepare(
+        `INSERT INTO users (username, password_hash, password_salt, role, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(cleanUser, hash, salt, role, nowIso, nowIso);
+
+    const id = Number(result.lastInsertRowid);
+    const user = this.getUserById(id);
+    if (!user) {
+      throw new Error('Gagal membaca user yang baru dibuat.');
+    }
+    return user;
+  }
+
+  getUserById(id: number): UserRecord | undefined {
+    return this.db
+      .prepare('SELECT id, username, role, created_at, updated_at FROM users WHERE id = ?')
+      .get(id) as unknown as UserRecord | undefined;
+  }
+
+  listUsers(): UserRecord[] {
+    return this.db
+      .prepare('SELECT id, username, role, created_at, updated_at FROM users ORDER BY id ASC')
+      .all() as unknown as UserRecord[];
+  }
+
+  updateUserPassword(userId: number, newPassword: string): void {
+    if (newPassword.length < 4) {
+      throw new Error('Password minimal 4 karakter.');
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = this.hashPassword(newPassword, salt);
+    const nowIso = new Date().toISOString();
+    this.db
+      .prepare('UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?')
+      .run(hash, salt, nowIso, userId);
+  }
+
+  deleteUser(userId: number): void {
+    const target = this.getUserById(userId);
+    if (!target) return;
+    if (target.role === 'admin') {
+      const admins = (
+        this.db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'").get() as unknown as {
+          c: number;
+        }
+      ).c;
+      if (admins <= 1) {
+        throw new Error('Tidak dapat menghapus satu-satunya akun admin.');
+      }
+    }
+    this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  }
+
+  verifyUserCredentials(
+    username: string,
+    password: string,
+  ): { id: number; username: string; role: UserRole } | null {
+    const row = this.db
+      .prepare('SELECT id, username, password_hash, password_salt, role FROM users WHERE username = ?')
+      .get(username.trim()) as unknown as
+      | { id: number; username: string; password_hash: string; password_salt: string; role: UserRole }
+      | undefined;
+
+    if (!row) return null;
+
+    const candidateHex = this.hashPassword(password, row.password_salt);
+    const bufA = Buffer.from(candidateHex, 'hex');
+    const bufB = Buffer.from(row.password_hash, 'hex');
+    if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
+      return null;
+    }
+
+    return {
+      id: row.id,
+      username: row.username,
+      role: row.role,
+    };
+  }
+
+  private hashToken(rawToken: string): string {
+    return crypto.createHash('sha256').update(rawToken).digest('hex');
+  }
+
+  createSession(userId: number, ttlMs = 12 * 60 * 60 * 1000): { token: string; expiresAt: number } {
+    this.pruneExpiredSessions();
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = this.hashToken(rawToken);
+    const expiresAt = Date.now() + ttlMs;
+    const nowIso = new Date().toISOString();
+
+    this.db
+      .prepare(
+        'INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+      )
+      .run(tokenHash, userId, expiresAt, nowIso);
+
+    return { token: rawToken, expiresAt };
+  }
+
+  getSessionByToken(rawToken: string): {
+    userId: number;
+    username: string;
+    role: UserRole;
+    expiresAt: number;
+  } | null {
+    if (!rawToken) return null;
+    const tokenHash = this.hashToken(rawToken);
+    const row = this.db
+      .prepare(
+        `SELECT s.user_id AS userId, s.expires_at AS expiresAt, u.username, u.role
+         FROM sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token = ?`,
+      )
+      .get(tokenHash) as unknown as
+      | { userId: number; expiresAt: number; username: string; role: UserRole }
+      | undefined;
+
+    if (!row) return null;
+    if (row.expiresAt <= Date.now()) {
+      this.db.prepare('DELETE FROM sessions WHERE token = ?').run(tokenHash);
+      return null;
+    }
+    return row;
+  }
+
+  deleteSession(rawToken: string): void {
+    if (!rawToken) return;
+    const tokenHash = this.hashToken(rawToken);
+    this.db.prepare('DELETE FROM sessions WHERE token = ?').run(tokenHash);
+  }
+
+  pruneExpiredSessions(): void {
+    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+  }
+
+  recordAudit(entry: {
+    userId?: number | null;
+    username?: string | null;
+    action: string;
+    detail?: string | null;
+    clientIp?: string | null;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO audit_trail (user_id, username, action, detail, client_ip, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        entry.userId ?? null,
+        entry.username ?? null,
+        entry.action,
+        entry.detail ?? null,
+        entry.clientIp ?? null,
+        new Date().toISOString(),
+      );
+  }
+
+  queryAuditTrail(
+    search?: string,
+    action?: string,
+    page = 1,
+    pageSize = 50,
+  ): AuditTrailQueryResult {
+    const clauses: string[] = [];
+    const params: SqlParam[] = [];
+
+    if (search?.trim()) {
+      const q = `%${search.trim()}%`;
+      clauses.push('(username LIKE ? OR action LIKE ? OR detail LIKE ? OR client_ip LIKE ?)');
+      params.push(q, q, q, q);
+    }
+    if (action?.trim()) {
+      clauses.push('action = ?');
+      params.push(action.trim());
+    }
+
+    const safePage = Math.max(1, page);
+    const safePageSize = Math.min(200, Math.max(10, pageSize));
+    const offset = (safePage - 1) * safePageSize;
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const countRow = this.db
+      .prepare(`SELECT COUNT(*) AS total FROM audit_trail ${whereSql}`)
+      .get(...params) as unknown as { total: number };
+
+    const rows = this.db
+      .prepare(
+        `SELECT *
+         FROM audit_trail
+         ${whereSql}
+         ORDER BY id DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, safePageSize, offset) as unknown as AuditTrailRecord[];
+
+    return {
+      rows,
+      total: countRow.total,
+      page: safePage,
+      pageSize: safePageSize,
+    };
   }
 
   queryChangeLogs(

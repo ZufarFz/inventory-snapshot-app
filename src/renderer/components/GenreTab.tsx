@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,6 +12,7 @@ import {
 import type {
   GenreImportPreview,
   GenreQueryResult,
+  RuntimeContextInfo,
 } from '../../shared/types';
 import { formatTimestamp } from '../format';
 
@@ -28,6 +29,8 @@ export interface GenreCacheState {
 interface GenreTabProps {
   cache: GenreCacheState | null;
   cacheVersion: number;
+  runtimeContext: RuntimeContextInfo;
+  canImport: boolean;
   onUpdateCache: (next: GenreCacheState) => void;
   onGenreDataChanged: () => void;
 }
@@ -35,6 +38,8 @@ interface GenreTabProps {
 export const GenreTab: React.FC<GenreTabProps> = ({
   cache,
   cacheVersion,
+  runtimeContext,
+  canImport,
   onUpdateCache,
   onGenreDataChanged,
 }) => {
@@ -48,7 +53,9 @@ export const GenreTab: React.FC<GenreTabProps> = ({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [savingImport, setSavingImport] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const isWeb = runtimeContext.runtime === 'web';
   const buildKey = (s: string, g: string, p: number, v: number) => `${s}||${g}||${p}||${v}`;
 
   useEffect(() => {
@@ -84,10 +91,38 @@ export const GenreTab: React.FC<GenreTabProps> = ({
   }, [search, selectedGroup, page, cacheVersion]);
 
   const handleOpenPreview = async () => {
+    if (!canImport) return;
+    if (isWeb) {
+      fileInputRef.current?.click();
+      return;
+    }
+
     setPreviewLoading(true);
     setMessage(null);
     try {
       const res = await window.electronAPI.previewGenreImport();
+      if (res) {
+        setPreview(res);
+      }
+    } catch (err) {
+      setMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal membaca file Excel genre.',
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleBrowserFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setPreviewLoading(true);
+    setMessage(null);
+    try {
+      const res = await window.electronAPI.previewGenreImport(file);
       if (res) {
         setPreview(res);
       }
@@ -106,7 +141,10 @@ export const GenreTab: React.FC<GenreTabProps> = ({
     setSavingImport(true);
     setMessage(null);
     try {
-      const saved = await window.electronAPI.confirmGenreImport(preview.filePath);
+      const saved = await window.electronAPI.confirmGenreImport(
+        preview.filePath,
+        preview.fileName,
+      );
       setPreview(null);
       setSearch('');
       setSelectedGroup('');
@@ -138,6 +176,14 @@ export const GenreTab: React.FC<GenreTabProps> = ({
 
   return (
     <div className="space-y-4">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv,.tsv,.ods"
+        onChange={handleBrowserFileSelected}
+        className="hidden"
+      />
+
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -146,15 +192,21 @@ export const GenreTab: React.FC<GenreTabProps> = ({
               Import file Excel pola 3 baris (<span className="font-mono">^Kelompok(Value:0)</span>, daftar genre dipisah koma, dan baris <span className="font-mono">EmplWeight</span> diabaikan). Preview perbedaan tampil sebelum disimpan.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenPreview}
-            disabled={previewLoading}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            <Upload className="h-4 w-4" />
-            {previewLoading ? 'Membaca File...' : 'Import Excel Genre'}
-          </button>
+          {canImport ? (
+            <button
+              type="button"
+              onClick={handleOpenPreview}
+              disabled={previewLoading}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              <Upload className="h-4 w-4" />
+              {previewLoading ? 'Membaca File...' : 'Import Excel Genre'}
+            </button>
+          ) : (
+            <span className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-500">
+              Mode baca saja (Import khusus Admin)
+            </span>
+          )}
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -191,7 +243,7 @@ export const GenreTab: React.FC<GenreTabProps> = ({
           <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-1.5 text-sm text-slate-700">
             <Tags className="h-4 w-4 text-blue-600" />
             <span>
-              Total: <span className="font-semibold text-slate-900">{total.toLocaleString('id-ID')}</span> genre
+              Total: <span className="font-semibold text-slate-900 tabular-nums">{total.toLocaleString('id-ID')}</span> genre
               {loading && ' (memuat...)'}
             </span>
           </div>
@@ -229,7 +281,7 @@ export const GenreTab: React.FC<GenreTabProps> = ({
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <span>
+            <span className="tabular-nums">
               Hal {page} / {totalPages}
             </span>
             <button
@@ -263,7 +315,7 @@ export const GenreTab: React.FC<GenreTabProps> = ({
               ) : (
                 rows.map((r, idx) => (
                   <tr key={r.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2.5 text-xs text-slate-400">
+                    <td className="px-4 py-2.5 text-xs text-slate-400 tabular-nums">
                       {(page - 1) * PAGE_SIZE + idx + 1}
                     </td>
                     <td className="px-4 py-2.5 font-mono font-medium text-slate-900">{r.genre}</td>
@@ -272,7 +324,9 @@ export const GenreTab: React.FC<GenreTabProps> = ({
                         {r.kelompok}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-xs text-slate-500">{formatTimestamp(r.updated_at)}</td>
+                    <td className="px-4 py-2.5 text-xs text-slate-500 tabular-nums">
+                      {formatTimestamp(r.updated_at)}
+                    </td>
                   </tr>
                 ))
               )}
@@ -332,7 +386,7 @@ export const GenreTab: React.FC<GenreTabProps> = ({
                           <thead className="bg-amber-50 text-left">
                             <tr>
                               <th className="px-3 py-2">Genre</th>
-                              <th className="px-3 py-2">Kelompok Lama → Baru</th>
+                              <th className="px-3 py-2">Kelompok Lama ke Baru</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-amber-50">
@@ -340,7 +394,7 @@ export const GenreTab: React.FC<GenreTabProps> = ({
                               <tr key={c.genre}>
                                 <td className="px-3 py-1.5 font-mono font-medium">{c.genre}</td>
                                 <td className="px-3 py-1.5">
-                                  {c.oldGroup} → <strong>{c.newGroup}</strong>
+                                  {c.oldGroup} ke <strong>{c.newGroup}</strong>
                                 </td>
                               </tr>
                             ))}

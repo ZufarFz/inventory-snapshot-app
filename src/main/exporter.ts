@@ -6,7 +6,7 @@ import {
   type InventorySnapshotRow,
 } from '../shared/types';
 
-export function exportSnapshotsToFile(rows: InventorySnapshotRow[], destPath: string): void {
+function buildSnapshotWorkbook(rows: InventorySnapshotRow[]): XLSX.WorkBook {
   const data = rows.map((row) => {
     const out: Record<string, string | number | null> = {
       FileName: row.file_name ?? null,
@@ -20,16 +20,10 @@ export function exportSnapshotsToFile(rows: InventorySnapshotRow[], destPath: st
   const worksheet = XLSX.utils.json_to_sheet(data);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Snapshot');
-
-  const ext = path.extname(destPath).toLowerCase();
-  if (ext === '.csv') {
-    XLSX.writeFile(workbook, destPath, { bookType: 'csv' });
-  } else {
-    XLSX.writeFile(workbook, destPath, { bookType: 'xlsx' });
-  }
+  return workbook;
 }
 
-export function exportComparisonToFile(rows: ComparisonDiffRow[], destPath: string): void {
+function buildComparisonWorkbook(rows: ComparisonDiffRow[]): XLSX.WorkBook {
   const data = rows.map((r) => ({
     Status: r.status,
     Code: r.Code ?? '',
@@ -50,11 +44,41 @@ export function exportComparisonToFile(rows: ComparisonDiffRow[], destPath: stri
   const worksheet = XLSX.utils.json_to_sheet(data);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Perbandingan');
+  return workbook;
+}
 
+export function exportSnapshotsToFile(rows: InventorySnapshotRow[], destPath: string): void {
+  const workbook = buildSnapshotWorkbook(rows);
   const ext = path.extname(destPath).toLowerCase();
   if (ext === '.csv') {
     XLSX.writeFile(workbook, destPath, { bookType: 'csv' });
   } else {
     XLSX.writeFile(workbook, destPath, { bookType: 'xlsx' });
   }
+}
+
+export function exportSnapshotsToBuffer(
+  rows: InventorySnapshotRow[],
+  format: 'xlsx' | 'csv' = 'xlsx',
+): Buffer {
+  const workbook = buildSnapshotWorkbook(rows);
+  return XLSX.write(workbook, { type: 'buffer', bookType: format }) as Buffer;
+}
+
+export function exportComparisonToFile(rows: ComparisonDiffRow[], destPath: string): void {
+  const workbook = buildComparisonWorkbook(rows);
+  const ext = path.extname(destPath).toLowerCase();
+  if (ext === '.csv') {
+    XLSX.writeFile(workbook, destPath, { bookType: 'csv' });
+  } else {
+    XLSX.writeFile(workbook, destPath, { bookType: 'xlsx' });
+  }
+}
+
+export function exportComparisonToBuffer(
+  rows: ComparisonDiffRow[],
+  format: 'xlsx' | 'csv' = 'xlsx',
+): Buffer {
+  const workbook = buildComparisonWorkbook(rows);
+  return XLSX.write(workbook, { type: 'buffer', bookType: format }) as Buffer;
 }
