@@ -92,6 +92,7 @@
 !macroend
 
 !macro customUnInstall
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report App"'
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report LAN"'
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report LAN Discovery"'
 !macroend

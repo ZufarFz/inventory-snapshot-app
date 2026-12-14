@@ -1,10 +1,12 @@
 !macro runCustomInstallSteps
   CreateDirectory "$INSTDIR\..\App_data"
 
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report App"'
+  nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report App" dir=in action=allow program="$INSTDIR\Inventory Report.exe" enable=yes profile=any'
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report LAN"'
-  nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report LAN" dir=in action=allow protocol=TCP localport=3005 profile=private,domain'
+  nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report LAN" dir=in action=allow protocol=TCP localport=3005 profile=any'
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report LAN Discovery"'
-  nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report LAN Discovery" dir=in action=allow protocol=UDP localport=41234 profile=private,domain'
+  nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report LAN Discovery" dir=in action=allow protocol=UDP localport=41234 profile=any'
 
   ; Never overwrite existing settings.json or stok.db on update/reinstall
   ${IfNot} ${FileExists} "$INSTDIR\..\App_data\settings.json"

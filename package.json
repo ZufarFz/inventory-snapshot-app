@@ -39,7 +39,7 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": false,
-      "perMachine": false,
+      "perMachine": true,
       "deleteAppDataOnUninstall": false,
       "include": "build/installer.nsh"
     },
