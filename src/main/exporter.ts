@@ -4,6 +4,7 @@ import {
   SNAPSHOT_COLUMNS,
   type ComparisonDiffRow,
   type InventorySnapshotRow,
+  type StockTakeCompareRow,
 } from '../shared/types';
 
 function buildSnapshotWorkbook(rows: InventorySnapshotRow[]): XLSX.WorkBook {
@@ -80,5 +81,41 @@ export function exportComparisonToBuffer(
   format: 'xlsx' | 'csv' = 'xlsx',
 ): Buffer {
   const workbook = buildComparisonWorkbook(rows);
+  return XLSX.write(workbook, { type: 'buffer', bookType: format }) as Buffer;
+}
+
+function buildStockTakeWorkbook(rows: StockTakeCompareRow[]): XLSX.WorkBook {
+  const data = rows.map((r) => ({
+    Status: r.status === 'matched' ? 'Cocok' : 'Belum Di-scan',
+    Code: r.Code,
+    SKU: r.SKU ?? '',
+    BranchName: r.BranchName ?? '',
+    Warehouse: r.Warehouse ?? '',
+    Genre: r.Genre ?? '',
+    Metal: r.Metal ?? '',
+    Category: r.Category ?? '',
+    Quantity: r.Quantity ?? 0,
+    Weight: r.Weight ?? 0,
+    ScannedBy: r.scanned_by ?? '',
+    ScannedAt: r.scanned_at ?? '',
+  }));
+
+  const worksheet = XLSX.utils.json_to_sheet(data);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'StockTake');
+  return workbook;
+}
+
+export function exportStockTakeToFile(rows: StockTakeCompareRow[], destPath: string): void {
+  const workbook = buildStockTakeWorkbook(rows);
+  const ext = path.extname(destPath).toLowerCase();
+  XLSX.writeFile(workbook, destPath, { bookType: ext === '.csv' ? 'csv' : 'xlsx' });
+}
+
+export function exportStockTakeToBuffer(
+  rows: StockTakeCompareRow[],
+  format: 'xlsx' | 'csv' = 'xlsx',
+): Buffer {
+  const workbook = buildStockTakeWorkbook(rows);
   return XLSX.write(workbook, { type: 'buffer', bookType: format }) as Buffer;
 }

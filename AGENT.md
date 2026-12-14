@@ -37,7 +37,13 @@ D:\InventoryReport\
 * Pada PC Host desktop, akses LAN (`settings.server.lanEnabled`) **default OFF** (`false`) dan hanya mulai listen di `bindAddress:port` saat diaktifkan oleh Admin.
 * Pada mode Client (`settings.server.mode === 'client'`), aplikasi tidak boleh membuka atau membuat `stok.db` lokal; seluruh operasi diteruskan ke Host melalui HTTP API dan WebSocket (`/api/ws`).
 
-## 5. Aturan Git & Alur Commit Lokal (Untuk Download & Push Manual)
+## 5. Modularitas & Batas Maksimal Ukuran File (WAJIB <= 300 Baris)
+
+* Setiap file kode sumber, skrip installer/build, dan unit test (`src/**`, `tests/**`, `build/**`, `installer/**`, `server.ts`) **wajib memiliki maksimal 300 baris fisik per file** (termasuk baris kosong).
+* Pengecualian hanya berlaku untuk artifak hasil build, lockfile, dan aset statis arsip (`node_modules/`, `dist/`, `dist-electron/`, `release/`, `package-lock.json`, `bun.lock`, `public/assets/`).
+* **Wajib Split:** Jika penambahan fitur atau perubahan kode membuat suatu file melampaui **300 baris**, developer dan AI agent **wajib langsung memecahnya (split)** menjadi modul/komponen/route/repository yang lebih kecil dan fokus dengan tanggung jawab tunggal (*single responsibility*), tanpa mengubah perilaku publik atau melanggar batas arsitektur layer.
+
+## 6. Aturan Git & Alur Commit Lokal (Untuk Download & Push Manual)
 
 * **Remote Repository:** `https://github.com/ZufarFz/inventory-snapshot-app.git` (`origin`, branch `main`).
 * **Kebijakan Eksekusi Commit:**
@@ -46,6 +52,7 @@ D:\InventoryReport\
   * Karena AI Studio sandbox tidak terhubung langsung dengan autentikasi tulis GitHub, proses commit dilakukan secara lokal di workspace ini agar user dapat mengunduh hasil repo dan menjalankan `git push origin main` dari komputer lokal.
 * **Checklist Wajib Sebelum Commit:**
   1. Pastikan `.gitignore` aktif dan tidak ada file sensitif atau artifak yang ikut ter-stage (`node_modules/`, `dist/`, `dist-electron/`, `release/`, `data/`, `*.db*`, `.env*`, `.aistudio/`, `bun.lock`).
-  2. Jalankan pemeriksaan kualitas kode: `npm run typecheck`, `npm run lint`, dan `npm test` (semua wajib lulus sebelum commit dibuat).
-  3. Periksa `git status` dan `git diff --cached --stat` agar perubahan bersih dan tidak mengandung perubahan line-ending masal yang tidak disengaja.
-  4. Gunakan pesan commit yang jelas dan konvensional (`feat: ...`, `fix: ...`, `docs: ...`, `chore: ...`, `refactor: ...`) dengan ringkasan singkat yang akurat terhadap isi perubahan.
+  2. Pastikan **tidak ada satu pun file kode/skrip/test yang melebihi 300 baris** (split terlebih dahulu jika ada yang lewat batas).
+  3. Jalankan pemeriksaan kualitas kode: `npm run typecheck`, `npm run lint`, dan `npm test` (semua wajib lulus sebelum commit dibuat).
+  4. Periksa `git status` dan `git diff --cached --stat` agar perubahan bersih dan tidak mengandung perubahan line-ending masal yang tidak disengaja.
+  5. Gunakan pesan commit yang jelas dan konvensional (`feat: ...`, `fix: ...`, `docs: ...`, `chore: ...`, `refactor: ...`) dengan ringkasan singkat yang akurat terhadap isi perubahan.

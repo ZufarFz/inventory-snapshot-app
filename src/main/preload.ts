@@ -23,6 +23,10 @@ import type {
   ServerLanStatus,
   SnapshotQueryFilters,
   SnapshotQueryResult,
+  StockTakeCompareResult,
+  StockTakeScanRecord,
+  StockTakeScanResult,
+  StockTakeSession,
   UpdateStatusEvent,
   UploadedFileRecord,
   UploadProgressEvent,
@@ -129,6 +133,29 @@ export interface ElectronAPI {
     pageSize?: number,
   ) => Promise<ChangeLogQueryResult>;
 
+  // Stock Take
+  getActiveStockTake: () => Promise<StockTakeSession | null>;
+  listStockTakes: () => Promise<StockTakeSession[]>;
+  createStockTake: (uploadedFileId: number, title?: string) => Promise<StockTakeSession>;
+  closeStockTake: (stockTakeId: number) => Promise<StockTakeSession>;
+  scanStockTakeBarcode: (stockTakeId: number, barcode: string) => Promise<StockTakeScanResult>;
+  listStockTakeScans: (stockTakeId: number, limit?: number) => Promise<StockTakeScanRecord[]>;
+  deleteStockTakeScan: (scanId: number) => Promise<StockTakeSession>;
+  compareStockTake: (
+    stockTakeId: number,
+    options?: {
+      statusFilter?: 'all' | 'matched' | 'missing';
+      search?: string;
+      page?: number;
+      pageSize?: number;
+    },
+  ) => Promise<StockTakeCompareResult>;
+  exportStockTake: (
+    stockTakeId: number,
+    statusFilter?: 'all' | 'matched' | 'missing',
+    search?: string,
+  ) => Promise<{ savedPath: string; count: number } | null>;
+
   // Updater & App
   checkForUpdates: () => Promise<void>;
   quitAndInstallUpdate: () => Promise<void>;
@@ -209,6 +236,21 @@ const api: ElectronAPI = {
     ipcRenderer.invoke('logs:changePassword', currentPassword, newUsername, newPassword),
   queryChangeLogs: (search, actionType, page, pageSize) =>
     ipcRenderer.invoke('logs:query', search, actionType, page, pageSize),
+
+  getActiveStockTake: () => ipcRenderer.invoke('stocktake:active'),
+  listStockTakes: () => ipcRenderer.invoke('stocktake:list'),
+  createStockTake: (uploadedFileId, title) =>
+    ipcRenderer.invoke('stocktake:create', uploadedFileId, title),
+  closeStockTake: (stockTakeId) => ipcRenderer.invoke('stocktake:close', stockTakeId),
+  scanStockTakeBarcode: (stockTakeId, barcode) =>
+    ipcRenderer.invoke('stocktake:scan', stockTakeId, barcode),
+  listStockTakeScans: (stockTakeId, limit) =>
+    ipcRenderer.invoke('stocktake:scans', stockTakeId, limit),
+  deleteStockTakeScan: (scanId) => ipcRenderer.invoke('stocktake:deleteScan', scanId),
+  compareStockTake: (stockTakeId, options) =>
+    ipcRenderer.invoke('stocktake:compare', stockTakeId, options),
+  exportStockTake: (stockTakeId, statusFilter, search) =>
+    ipcRenderer.invoke('stocktake:export', stockTakeId, statusFilter, search),
 
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   quitAndInstallUpdate: () => ipcRenderer.invoke('update:quitAndInstall'),
