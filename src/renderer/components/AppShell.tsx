@@ -117,48 +117,56 @@ export const AppSidebar: React.FC<{
   onToggleSidebar,
 }) => (
   <aside
-    className={`no-print flex shrink-0 flex-col border-r border-slate-200 bg-white text-slate-800 transition-all duration-200 ${
+    className={`no-print flex shrink-0 flex-col overflow-hidden border-r border-slate-200 bg-white text-slate-800 transition-[width] duration-300 ease-in-out will-change-[width] ${
       sidebarOpen ? 'w-64' : 'w-[72px]'
     }`}
   >
-    <div
-      className={`flex items-center border-b border-slate-200 py-4 ${
-        sidebarOpen ? 'justify-between px-4' : 'justify-center px-2'
-      }`}
-    >
-      {sidebarOpen ? (
-        <>
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
-              <Database className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-sm font-bold tracking-tight text-slate-900">Inventory Report</h1>
-              <p className="text-[11px] text-slate-500">{sidebarModeLabel}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => onToggleSidebar(false)}
-            title="Kecilkan Sidebar"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-          >
-            <PanelLeftClose className="h-4 w-4" />
-          </button>
-        </>
-      ) : (
-        <button
-          type="button"
-          onClick={() => onToggleSidebar(true)}
-          title="Perlebar Sidebar"
-          className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm hover:bg-blue-700"
-        >
-          <PanelLeftOpen className="h-4 w-4" />
-        </button>
-      )}
+    <div className="flex h-[69px] shrink-0 items-center justify-between border-b border-slate-200 pl-[18px] pr-3">
+      <button
+        type="button"
+        onClick={!sidebarOpen ? () => onToggleSidebar(true) : undefined}
+        title={!sidebarOpen ? 'Perlebar Sidebar' : undefined}
+        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm transition-colors ${
+          !sidebarOpen ? 'cursor-pointer hover:bg-blue-700' : 'cursor-default'
+        }`}
+      >
+        <Database
+          className={`h-5 w-5 transition-opacity duration-200 ${
+            sidebarOpen ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+        <PanelLeftOpen
+          className={`absolute h-4 w-4 transition-opacity duration-200 ${
+            sidebarOpen ? 'opacity-0' : 'opacity-100'
+          }`}
+        />
+      </button>
+
+      <div
+        aria-hidden={!sidebarOpen}
+        className={`ml-2.5 min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-opacity duration-200 ${
+          sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      >
+        <h1 className="truncate text-sm font-bold tracking-tight text-slate-900">Inventory Report</h1>
+        <p className="truncate text-[11px] text-slate-500">{sidebarModeLabel}</p>
+      </div>
+
+      <button
+        type="button"
+        tabIndex={sidebarOpen ? 0 : -1}
+        aria-hidden={!sidebarOpen}
+        onClick={() => onToggleSidebar(false)}
+        title="Kecilkan Sidebar"
+        className={`shrink-0 rounded-lg p-1.5 text-slate-400 transition-opacity duration-200 hover:bg-slate-100 hover:text-slate-700 ${
+          sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      >
+        <PanelLeftClose className="h-4 w-4" />
+      </button>
     </div>
 
-    <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+    <nav className="flex-1 space-y-1 overflow-x-hidden overflow-y-auto p-3">
       {navItems.map((item) => {
         const active = activeTab === item.key;
         return (
@@ -167,25 +175,26 @@ export const AppSidebar: React.FC<{
             type="button"
             title={!sidebarOpen ? item.label : undefined}
             onClick={() => onSelectTab(item.key)}
-            className={`flex w-full items-center rounded-xl transition-all ${
-              sidebarOpen ? 'gap-3 px-3 py-2.5 text-left' : 'justify-center px-2 py-3'
-            } ${
+            className={`flex w-full items-center gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-left transition-colors duration-150 ${
               active
                 ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-200'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
             {item.icon}
-            {sidebarOpen && (
-              <div className="min-w-0">
-                <div className="truncate text-sm font-medium">{item.label}</div>
-                <div
-                  className={`truncate text-[11px] ${active ? 'text-blue-600' : 'text-slate-400'}`}
-                >
-                  {item.subtitle}
-                </div>
+            <div
+              aria-hidden={!sidebarOpen}
+              className={`min-w-0 flex-1 overflow-hidden whitespace-nowrap transition-opacity duration-200 ${
+                sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+              }`}
+            >
+              <div className="truncate text-sm font-medium">{item.label}</div>
+              <div
+                className={`truncate text-[11px] ${active ? 'text-blue-600' : 'text-slate-400'}`}
+              >
+                {item.subtitle}
               </div>
-            )}
+            </div>
           </button>
         );
       })}

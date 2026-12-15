@@ -53,40 +53,63 @@ export const StockTakeTopBar: React.FC<{
   </div>
 );
 
+export function stripFileExt(name: string): string {
+  return name.replace(/\.(xlsx|xls|csv)$/i, '');
+}
+
+export function formatSessionLabel(session: StockTakeSession): {
+  primary: string;
+  secondaryFile: string | null;
+} {
+  const fileBase = stripFileExt(session.file_name);
+  const cleanTitle = stripFileExt((session.title ?? '').trim());
+  const isRedundant =
+    !cleanTitle ||
+    cleanTitle.toLowerCase() === fileBase.toLowerCase() ||
+    cleanTitle.toLowerCase() === `stock take ${fileBase.toLowerCase()}`;
+  return isRedundant
+    ? { primary: fileBase, secondaryFile: null }
+    : { primary: cleanTitle, secondaryFile: fileBase };
+}
+
 export const StockTakeActiveBanner: React.FC<{
   session: StockTakeSession;
   isAdmin: boolean;
   onCloseSession: () => void;
-}> = ({ session, isAdmin, onCloseSession }) => (
-  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-    <div>
-      <div className="flex items-center gap-2">
-        <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-          Sesi Aktif
-        </span>
-        <h2 className="text-sm font-bold text-slate-900">{session.title || session.file_name}</h2>
+}> = ({ session, isAdmin, onCloseSession }) => {
+  const { primary, secondaryFile } = formatSessionLabel(session);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+            Sesi Aktif
+          </span>
+          <h2 className="text-sm font-bold text-slate-900">{primary}</h2>
+        </div>
+        <p className="mt-1 text-xs text-slate-500">
+          {secondaryFile && (
+            <>
+              <span className="font-mono text-slate-700">{secondaryFile}</span> •{' '}
+            </>
+          )}
+          Dibuat: {formatTimestamp(session.created_at)}
+        </p>
       </div>
-      <p className="mt-1 text-xs text-slate-500">
-        File: <span className="font-mono text-slate-700">{session.file_name}</span> • Dibuat:{' '}
-        {formatTimestamp(session.created_at)} • Progress:{' '}
-        <strong className="text-slate-900">
-          {session.scanned_count}/{session.total_items}
-        </strong>
-      </p>
-    </div>
 
-    {isAdmin && (
-      <button
-        type="button"
-        onClick={onCloseSession}
-        className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
-      >
-        <Lock className="h-3.5 w-3.5" />
-        Tutup Sesi
-      </button>
-    )}
-  </div>
-);
+      {isAdmin && (
+        <button
+          type="button"
+          onClick={onCloseSession}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+        >
+          <Lock className="h-3.5 w-3.5" />
+          Tutup Sesi
+        </button>
+      )}
+    </div>
+  );
+};
 
 export const StockTakeCreateModal: React.FC<{
   files: UploadedFileRecord[];

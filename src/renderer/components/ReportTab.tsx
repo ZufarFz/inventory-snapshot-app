@@ -5,6 +5,7 @@ import type {
   GenreReportFilter,
   GenreReportResult,
 } from '../../shared/types';
+import { DateTagAutocomplete } from './DateTagAutocomplete';
 import {
   FONT_PRESETS,
   PosReceiptPreview,
@@ -34,9 +35,6 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
     kelompok: '',
   });
 
-  const [dateSuggestions, setDateSuggestions] = useState<string[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-
   const [fontPreset, setFontPreset] = useState<FontSizePreset>('medium');
   const [report, setReport] = useState<GenreReportResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -58,27 +56,9 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
     });
   }, [refreshToken]);
 
-  useEffect(() => {
-    const q = filter.fileDateTag.trim();
-    if (!showSuggestions || q === '') {
-      if (q === '') {
-        setDateSuggestions([]);
-      }
-      return;
-    }
-
-    const timer = setTimeout(async () => {
-      const list = await window.electronAPI.searchFileDateTags(q);
-      setDateSuggestions(list);
-    }, 350);
-
-    return () => clearTimeout(timer);
-  }, [filter.fileDateTag, showSuggestions, refreshToken]);
-
   const handleGo = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!filter.fileDateTag.trim()) return;
-    setShowSuggestions(false);
     setLoading(true);
     try {
       const res = await window.electronAPI.getGenreReport({
@@ -102,44 +82,13 @@ export const ReportTab: React.FC<ReportTabProps> = ({ refreshToken }) => {
       </div>
 
       <div className="space-y-3">
-        <div className="relative">
-          <label className="mb-1 block text-xs font-medium text-slate-600">
-            Tanggal File <span className="text-rose-600">*</span>
-          </label>
-          <input
-            type="text"
-            required
-            placeholder="Ketik tanggal (mis. 20261210)..."
-            value={filter.fileDateTag}
-            onFocus={() => setShowSuggestions(true)}
-            onBlur={() => {
-              setTimeout(() => setShowSuggestions(false), 180);
-            }}
-            onChange={(e) => {
-              setFilter({ ...filter, fileDateTag: e.target.value });
-              setShowSuggestions(true);
-            }}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-          />
-          {showSuggestions && filter.fileDateTag.trim() !== '' && dateSuggestions.length > 0 && (
-            <div className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
-              {dateSuggestions.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setFilter({ ...filter, fileDateTag: tag });
-                    setShowSuggestions(false);
-                  }}
-                  className="block w-full px-3 py-1.5 text-left font-mono text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700"
-                >
-                  {tag}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <DateTagAutocomplete
+          label="Tanggal File"
+          required
+          value={filter.fileDateTag}
+          refreshToken={refreshToken}
+          onChange={(val) => setFilter((prev) => ({ ...prev, fileDateTag: val }))}
+        />
 
         <div>
           <label className="mb-1 block text-xs font-medium text-slate-600">Prefix (Jenis)</label>

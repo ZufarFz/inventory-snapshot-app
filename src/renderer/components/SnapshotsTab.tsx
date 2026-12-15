@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, Play, Search } from 'lucide-react';
 import type {
   FilterOptionsResult,
@@ -39,9 +39,17 @@ export const SnapshotsTab: React.FC<SnapshotsTabProps> = ({ refreshToken }) => {
     categories: [],
   });
 
+  const hasInitializedDefaultDate = useRef(false);
+
   const loadMetadata = async () => {
     const opts = await window.electronAPI.getFilterOptions();
     setOptions(opts);
+    if (!hasInitializedDefaultDate.current && opts.fileDateTags.length > 0) {
+      hasInitializedDefaultDate.current = true;
+      setFilters((prev) =>
+        prev.fileDateTag ? prev : { ...prev, fileDateTag: opts.fileDateTags[0] },
+      );
+    }
   };
 
   const fetchSnapshots = async (nextFilters: SnapshotQueryFilters) => {

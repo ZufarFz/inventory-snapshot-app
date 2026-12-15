@@ -2,45 +2,85 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeftRight, Download, History } from 'lucide-react';
 import type { ComparisonResult, UploadedFileRecord } from '../../shared/types';
 import { CompareResultsTable } from './CompareResultsTable';
+import { DateTagAutocomplete } from './DateTagAutocomplete';
 import { ItemHistoryPanel } from './ItemHistoryPanel';
 
 interface CompareTabProps {
   refreshToken: number;
 }
 
+function findMatchingFile(
+  files: UploadedFileRecord[],
+  prefix: string,
+  dateTag: string,
+): UploadedFileRecord | undefined {
+  const cleanPrefix = prefix.trim().toUpperCase();
+  const cleanDate = dateTag.trim().toUpperCase();
+  return files
+    .filter(
+      (f) =>
+        (f.file_type_prefix ?? '').trim().toUpperCase() === cleanPrefix &&
+        (f.file_date_tag ?? '').trim().toUpperCase() === cleanDate,
+    )
+    .sort((a, b) => b.date_modified - a.date_modified)[0];
+}
+
 export const CompareTab: React.FC<CompareTabProps> = ({ refreshToken }) => {
   const [mode, setMode] = useState<'compare' | 'history'>('compare');
   const [files, setFiles] = useState<UploadedFileRecord[]>([]);
+  const [prefixes, setPrefixes] = useState<string[]>([]);
 
-  const [fileIdA, setFileIdA] = useState<number | ''>('');
-  const [fileIdB, setFileIdB] = useState<number | ''>('');
+  const [prefix, setPrefix] = useState('');
+  const [dateTagA, setDateTagA] = useState('');
+  const [dateTagB, setDateTagB] = useState('');
   const [compareFilter, setCompareFilter] = useState('');
+  const [comparedPair, setComparedPair] = useState<{ fileIdA: number; fileIdB: number } | null>(
+    null,
+  );
   const [comparison, setComparison] = useState<ComparisonResult | null>(null);
   const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    void window.electronAPI.listUploadedFiles().then((list) => {
+    void Promise.all([
+      window.electronAPI.listUploadedFiles(),
+      window.electronAPI.getFilterOptions(),
+    ]).then(([list, opts]) => {
       setFiles(list);
-      if (list.length >= 2 && fileIdA === '' && fileIdB === '') {
-        setFileIdA(list[1].id);
-        setFileIdB(list[0].id);
-      } else if (list.length === 1 && fileIdA === '') {
-        setFileIdA(list[0].id);
-      }
+      setPrefixes(opts.fileTypePrefixes);
     });
   }, [refreshToken]);
 
-  const handleCompare = async () => {
-    if (!fileIdA || !fileIdB) return;
-    setComparing(true);
+  const canCompare = Boolean(prefix.trim() && dateTagA.trim() && dateTagB.trim()) && !comparing;
+
+  const handleCompare = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!prefix.trim() || !dateTagA.trim() || !dateTagB.trim()) return;
+
+    setCompareError(null);
     setExportMessage(null);
+
+    const fileA = findMatchingFile(files, prefix, dateTagA);
+    if (!fileA) {
+      setComparison(null);
+      setComparedPair(null);
+      setCompareError(`File untuk Prefix "${prefix}" tanggal "${dateTagA.trim()}" tidak ditemukan.`);
+      return;
+    }
+
+    const fileB = findMatchingFile(files, prefix, dateTagB);
+    if (!fileB) {
+      setComparison(null);
+      setComparedPair(null);
+      setCompareError(`File untuk Prefix "${prefix}" tanggal "${dateTagB.trim()}" tidak ditemukan.`);
+      return;
+    }
+
+    setComparing(true);
     try {
-      const res = await window.electronAPI.compareSnapshots(
-        Number(fileIdA),
-        Number(fileIdB),
-        compareFilter,
-      );
+      const res = await window.electronAPI.compareSnapshots(fileA.id, fileB.id, compareFilter);
+      setComparedPair({ fileIdA: fileA.id, fileIdB: fileB.id });
       setComparison(res);
     } finally {
       setComparing(false);
@@ -48,10 +88,10 @@ export const CompareTab: React.FC<CompareTabProps> = ({ refreshToken }) => {
   };
 
   const handleExportComparison = async () => {
-    if (!fileIdA || !fileIdB) return;
+    if (!comparedPair) return;
     const res = await window.electronAPI.exportComparison(
-      Number(fileIdA),
-      Number(fileIdB),
+      comparedPair.fileIdA,
+      comparedPair.fileIdB,
       compareFilter,
     );
     if (res) {
@@ -92,42 +132,48 @@ export const CompareTab: React.FC<CompareTabProps> = ({ refreshToken }) => {
 
       {mode === 'compare' ? (
         <div className="space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <form
+            onSubmit={handleCompare}
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-600">
-                  File Awal (A)
+                  Prefix (Jenis) <span className="text-rose-600">*</span>
                 </label>
                 <select
-                  value={fileIdA}
-                  onChange={(e) => setFileIdA(e.target.value ? Number(e.target.value) : '')}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                  required
+                  value={prefix}
+                  onChange={(e) => setPrefix(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
                 >
-                  <option value="">-- Pilih File A --</option>
-                  {files.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.file_name} ({f.row_count.toLocaleString('id-ID')})
+                  <option value="">-- Pilih Prefix --</option>
+                  {prefixes.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
                     </option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  File Pembanding (B)
-                </label>
-                <select
-                  value={fileIdB}
-                  onChange={(e) => setFileIdB(e.target.value ? Number(e.target.value) : '')}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
-                >
-                  <option value="">-- Pilih File B --</option>
-                  {files.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.file_name} ({f.row_count.toLocaleString('id-ID')})
-                    </option>
-                  ))}
-                </select>
-              </div>
+
+              <DateTagAutocomplete
+                label="Tanggal File A"
+                required
+                value={dateTagA}
+                refreshToken={refreshToken}
+                onChange={setDateTagA}
+                inputClassName="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
+              />
+
+              <DateTagAutocomplete
+                label="Tanggal File B"
+                required
+                value={dateTagB}
+                refreshToken={refreshToken}
+                onChange={setDateTagB}
+                inputClassName="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
+              />
+
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-600">
                   Filter Code / SKU (Opsional)
@@ -137,15 +183,15 @@ export const CompareTab: React.FC<CompareTabProps> = ({ refreshToken }) => {
                   placeholder="Cari Code / SKU..."
                   value={compareFilter}
                   onChange={(e) => setCompareFilter(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
                 />
               </div>
+
               <div className="flex items-end gap-2">
                 <button
-                  type="button"
-                  disabled={!fileIdA || !fileIdB || comparing}
-                  onClick={handleCompare}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  type="submit"
+                  disabled={!canCompare}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                 >
                   <ArrowLeftRight className="h-4 w-4" />
                   {comparing ? 'Membandingkan...' : 'Bandingkan'}
@@ -154,13 +200,19 @@ export const CompareTab: React.FC<CompareTabProps> = ({ refreshToken }) => {
                   type="button"
                   disabled={!comparison || comparison.rows.length === 0}
                   onClick={handleExportComparison}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <Download className="h-4 w-4" />
                   Export
                 </button>
               </div>
             </div>
+
+            {compareError && (
+              <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                {compareError}
+              </div>
+            )}
 
             {comparison && (
               <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
@@ -196,7 +248,7 @@ export const CompareTab: React.FC<CompareTabProps> = ({ refreshToken }) => {
                 </div>
               </div>
             )}
-          </div>
+          </form>
 
           {exportMessage && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">

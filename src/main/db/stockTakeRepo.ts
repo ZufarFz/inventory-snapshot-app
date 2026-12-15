@@ -67,7 +67,7 @@ export function createStockTake(
   }
 
   const nowIso = new Date().toISOString();
-  const cleanTitle = title?.trim() || `Stock Take ${file.file_name}`;
+  const cleanTitle = title?.trim() || file.file_name.replace(/\.(xlsx|xls|csv)$/i, '');
   const res = db
     .prepare(
       `INSERT INTO stock_takes (uploaded_file_id, title, status, created_by, created_at)
