@@ -274,4 +274,15 @@ export class SnapshotDatabase {
   ): StockTakeCompareResult {
     return stockTakeRepo.compareStockTake(this.db, stockTakeId, options);
   }
+
+  getStockTakeExportRows(
+    stockTakeId: number,
+    options?: {
+      statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
+      search?: string;
+      scannedBy?: string | null;
+    },
+  ): stockTakeRepo.StockTakeExportRow[] {
+    return stockTakeRepo.getStockTakeExportRows(this.db, stockTakeId, options);
+  }
 }

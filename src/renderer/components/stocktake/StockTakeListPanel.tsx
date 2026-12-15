@@ -1,15 +1,25 @@
 import React from 'react';
-import { Eye, Lock, RotateCcw } from 'lucide-react';
+import { Download, Eye, Lock, RotateCcw } from 'lucide-react';
 import type { StockTakeSession } from '../../../shared/types';
 import { formatTimestamp } from '../../format';
 
 export const StockTakeListPanel: React.FC<{
   sessions: StockTakeSession[];
   hasActiveSession: boolean;
+  exportingSessionId: number | null;
   onOpenDetail: (session: StockTakeSession) => void;
+  onExportSession: (sessionId: number) => void;
   onReopenSession: (sessionId: number) => void;
   onCloseSession: (sessionId: number) => void;
-}> = ({ sessions, hasActiveSession, onOpenDetail, onReopenSession, onCloseSession }) => (
+}> = ({
+  sessions,
+  hasActiveSession,
+  exportingSessionId,
+  onOpenDetail,
+  onExportSession,
+  onReopenSession,
+  onCloseSession,
+}) => (
   <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
     <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-600">
       Daftar Sesi Stock Take ({sessions.length})
@@ -73,6 +83,15 @@ export const StockTakeListPanel: React.FC<{
                     >
                       <Eye className="h-3 w-3" />
                       Detail
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingSessionId === s.id}
+                      onClick={() => onExportSession(s.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      <Download className="h-3 w-3" />
+                      {exportingSessionId === s.id ? 'Export...' : 'Export'}
                     </button>
                     {s.status === 'active' ? (
                       <button

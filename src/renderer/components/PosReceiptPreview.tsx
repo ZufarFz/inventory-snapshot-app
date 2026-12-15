@@ -35,7 +35,8 @@ function formatPrintDate(iso: string): string {
 }
 
 function formatWeight(val: number): string {
-  return Number.isInteger(val) && val === 0 ? '0' : val.toFixed(1);
+  if (!Number.isFinite(val)) return '0';
+  return String(Number(val.toFixed(10)));
 }
 
 export const PosReceiptPreview: React.FC<{

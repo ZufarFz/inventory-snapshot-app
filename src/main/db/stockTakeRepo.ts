@@ -4,7 +4,7 @@ import type {
   StockTakeScanResult,
   StockTakeSession,
 } from '../../shared/types';
-export { compareStockTake } from './stockTakeCompareRepo';
+export { compareStockTake, getStockTakeExportRows, type StockTakeExportRow } from './stockTakeCompareRepo';
 
 const SESSION_SELECT_SQL = `
   SELECT

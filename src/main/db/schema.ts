@@ -51,9 +51,15 @@ export function initializeDatabaseSchema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_snapshot_file_id ON inventory_snapshot(uploaded_file_id);
     CREATE INDEX IF NOT EXISTS idx_snapshot_code ON inventory_snapshot(Code);
+    CREATE INDEX IF NOT EXISTS idx_snapshot_upper_code ON inventory_snapshot(UPPER(TRIM(Code)));
     CREATE INDEX IF NOT EXISTS idx_snapshot_sku ON inventory_snapshot(SKU);
+    CREATE INDEX IF NOT EXISTS idx_snapshot_upper_sku ON inventory_snapshot(UPPER(TRIM(SKU)));
     CREATE INDEX IF NOT EXISTS idx_snapshot_branch_warehouse ON inventory_snapshot(BranchName, Warehouse);
+    CREATE INDEX IF NOT EXISTS idx_snapshot_file_branch_genre
+      ON inventory_snapshot(uploaded_file_id, UPPER(TRIM(BranchName)), UPPER(TRIM(Warehouse)), UPPER(TRIM(Genre)));
     CREATE INDEX IF NOT EXISTS idx_uploaded_files_name ON uploaded_files(file_name);
+    CREATE INDEX IF NOT EXISTS idx_uploaded_files_date_prefix
+      ON uploaded_files(file_date_tag, UPPER(TRIM(file_type_prefix)));
 
     CREATE TABLE IF NOT EXISTS genre_mappings (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,6 +69,8 @@ export function initializeDatabaseSchema(db: DatabaseSync): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_genre_mappings_kelompok ON genre_mappings(kelompok);
+    CREATE INDEX IF NOT EXISTS idx_genre_mappings_upper_genre ON genre_mappings(UPPER(TRIM(genre)));
+    CREATE INDEX IF NOT EXISTS idx_genre_mappings_upper_kelompok ON genre_mappings(UPPER(TRIM(kelompok)));
 
     CREATE TABLE IF NOT EXISTS change_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -4,8 +4,8 @@ import {
   SNAPSHOT_COLUMNS,
   type ComparisonDiffRow,
   type InventorySnapshotRow,
-  type StockTakeCompareRow,
 } from '../shared/types';
+import type { StockTakeExportRow } from './db/stockTakeRepo';
 
 function buildSnapshotWorkbook(rows: InventorySnapshotRow[]): XLSX.WorkBook {
   const data = rows.map((row) => {
@@ -84,21 +84,16 @@ export function exportComparisonToBuffer(
   return XLSX.write(workbook, { type: 'buffer', bookType: format }) as Buffer;
 }
 
-function buildStockTakeWorkbook(rows: StockTakeCompareRow[]): XLSX.WorkBook {
-  const data = rows.map((r) => ({
-    Status: r.status === 'matched' ? 'Cocok' : 'Belum Di-scan',
-    Code: r.Code,
-    SKU: r.SKU ?? '',
-    BranchName: r.BranchName ?? '',
-    Warehouse: r.Warehouse ?? '',
-    Genre: r.Genre ?? '',
-    Metal: r.Metal ?? '',
-    Category: r.Category ?? '',
-    Quantity: r.Quantity ?? 0,
-    Weight: r.Weight ?? 0,
-    ScannedBy: r.scanned_by ?? '',
-    ScannedAt: r.scanned_at ?? '',
-  }));
+function buildStockTakeWorkbook(rows: StockTakeExportRow[]): XLSX.WorkBook {
+  const data = rows.map((r) => {
+    const out: Record<string, string | number | null> = {};
+    for (const col of SNAPSHOT_COLUMNS) {
+      out[col] = r[col] ?? null;
+    }
+    out['Di-scan Oleh'] = r.scanned_by ?? '';
+    out['Waktu Scan'] = r.scanned_at ?? '';
+    return out;
+  });
 
   const worksheet = XLSX.utils.json_to_sheet(data);
   const workbook = XLSX.utils.book_new();
@@ -106,14 +101,14 @@ function buildStockTakeWorkbook(rows: StockTakeCompareRow[]): XLSX.WorkBook {
   return workbook;
 }
 
-export function exportStockTakeToFile(rows: StockTakeCompareRow[], destPath: string): void {
+export function exportStockTakeToFile(rows: StockTakeExportRow[], destPath: string): void {
   const workbook = buildStockTakeWorkbook(rows);
   const ext = path.extname(destPath).toLowerCase();
   XLSX.writeFile(workbook, destPath, { bookType: ext === '.csv' ? 'csv' : 'xlsx' });
 }
 
 export function exportStockTakeToBuffer(
-  rows: StockTakeCompareRow[],
+  rows: StockTakeExportRow[],
   format: 'xlsx' | 'csv' = 'xlsx',
 ): Buffer {
   const workbook = buildStockTakeWorkbook(rows);

@@ -144,46 +144,59 @@ export function queryGenreMappings(
 }
 
 export function getGenreReport(db: DatabaseSync, filter: GenreReportFilter): GenreReportResult {
-  const clauses: string[] = [];
+  const snapshotClauses: string[] = [];
   const params: SqlParam[] = [];
 
   if (filter.fileDateTag?.trim()) {
-    clauses.push('f.file_date_tag = ?');
+    snapshotClauses.push('f.file_date_tag = ?');
     params.push(filter.fileDateTag.trim());
   }
   if (filter.fileTypePrefix?.trim()) {
-    clauses.push('f.file_type_prefix = ?');
+    snapshotClauses.push('UPPER(TRIM(f.file_type_prefix)) = UPPER(TRIM(?))');
     params.push(filter.fileTypePrefix.trim());
   }
   if (filter.branchName?.trim()) {
-    clauses.push('s.BranchName = ?');
+    snapshotClauses.push('UPPER(TRIM(s.BranchName)) = UPPER(TRIM(?))');
     params.push(filter.branchName.trim());
   }
   if (filter.warehouse?.trim()) {
-    clauses.push('s.Warehouse = ?');
+    snapshotClauses.push('UPPER(TRIM(s.Warehouse)) = UPPER(TRIM(?))');
     params.push(filter.warehouse.trim());
   }
-  if (filter.kelompok?.trim()) {
-    clauses.push("COALESCE(g.kelompok, 'Tanpa Kelompok') = ?");
-    params.push(filter.kelompok.trim());
-  }
 
-  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const snapshotWhereSql = snapshotClauses.length > 0 ? `WHERE ${snapshotClauses.join(' AND ')}` : '';
+  const kelompokFilter = filter.kelompok?.trim() ?? '';
+  const kelompokWhereSql = kelompokFilter
+    ? "WHERE UPPER(TRIM(COALESCE(g.kelompok, 'Tanpa Kelompok'))) = UPPER(TRIM(?))"
+    : '';
+  if (kelompokFilter) {
+    params.push(kelompokFilter);
+  }
 
   const rawRows = db
     .prepare(
-      `SELECT
-         COALESCE(NULLIF(TRIM(s.Genre), ''), '(Kosong)') AS genre,
+      `WITH agg AS (
+         SELECT
+           COALESCE(NULLIF(TRIM(s.Genre), ''), '(Kosong)') AS genre,
+           UPPER(TRIM(COALESCE(s.Genre, ''))) AS genre_key,
+           COUNT(s.Code) AS brcd,
+           SUM(COALESCE(s.Quantity, 0)) AS qty,
+           SUM(COALESCE(s.Weight, 0)) AS weight
+         FROM uploaded_files f
+         JOIN inventory_snapshot s ON s.uploaded_file_id = f.id
+         ${snapshotWhereSql}
+         GROUP BY COALESCE(NULLIF(TRIM(s.Genre), ''), '(Kosong)'), UPPER(TRIM(COALESCE(s.Genre, '')))
+       )
+       SELECT
+         agg.genre AS genre,
          COALESCE(g.kelompok, 'Tanpa Kelompok') AS kelompok,
-         COUNT(s.Code) AS brcd,
-         SUM(COALESCE(s.Quantity, 0)) AS qty,
-         SUM(COALESCE(s.Weight, 0)) AS weight
-       FROM inventory_snapshot s
-       JOIN uploaded_files f ON f.id = s.uploaded_file_id
-       LEFT JOIN genre_mappings g ON UPPER(TRIM(s.Genre)) = UPPER(TRIM(g.genre))
-       ${whereSql}
-       GROUP BY COALESCE(NULLIF(TRIM(s.Genre), ''), '(Kosong)'), COALESCE(g.kelompok, 'Tanpa Kelompok')
-       ORDER BY kelompok ASC, genre ASC`,
+         agg.brcd AS brcd,
+         agg.qty AS qty,
+         agg.weight AS weight
+       FROM agg
+       LEFT JOIN genre_mappings g ON UPPER(TRIM(g.genre)) = agg.genre_key
+       ${kelompokWhereSql}
+       ORDER BY kelompok ASC, agg.genre ASC`,
     )
     .all(...params) as unknown as Array<{
       genre: string;

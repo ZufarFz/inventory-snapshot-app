@@ -1,7 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { StockTakeCompareResult, StockTakeCompareRow } from '../../shared/types';
+import type {
+  InventorySnapshotRow,
+  StockTakeCompareResult,
+  StockTakeCompareRow,
+} from '../../shared/types';
 import { getStockTakeById } from './stockTakeRepo';
 import type { SqlParam } from './types';
+
+export interface StockTakeExportRow extends InventorySnapshotRow {
+  scanned_by: string | null;
+  scanned_at: string | null;
+}
 
 export function compareStockTake(
   db: DatabaseSync,
@@ -116,4 +125,52 @@ export function compareStockTake(
       progressPercent,
     },
   };
+}
+
+export function getStockTakeExportRows(
+  db: DatabaseSync,
+  stockTakeId: number,
+  options?: {
+    statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
+    search?: string;
+    scannedBy?: string | null;
+  },
+): StockTakeExportRow[] {
+  const session = getStockTakeById(db, stockTakeId);
+  if (!session) throw new Error('Sesi Stock Take tidak ditemukan.');
+
+  const statusFilter = options?.statusFilter ?? 'all';
+  const search = options?.search?.trim() ?? '';
+  const scannedBy = options?.scannedBy?.trim() ?? '';
+
+  const clauses: string[] = ['s.uploaded_file_id = ?'];
+  const params: SqlParam[] = [stockTakeId, session.uploaded_file_id];
+
+  if (statusFilter === 'matched') {
+    clauses.push('sc.id IS NOT NULL');
+  } else if (statusFilter === 'missing') {
+    clauses.push('sc.id IS NULL');
+  } else if (statusFilter === 'mine') {
+    clauses.push('sc.id IS NOT NULL AND sc.scanned_by = ?');
+    params.push(scannedBy);
+  }
+  if (search) {
+    const q = `%${search}%`;
+    clauses.push('(s.Code LIKE ? OR s.SKU LIKE ? OR s.Genre LIKE ?)');
+    params.push(q, q, q);
+  }
+
+  return db
+    .prepare(
+      `SELECT
+         s.*,
+         sc.scanned_by AS scanned_by,
+         sc.scanned_at AS scanned_at
+       FROM inventory_snapshot s
+       LEFT JOIN stock_take_scans sc
+         ON sc.stock_take_id = ? AND sc.barcode = s.Code
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY s.id ASC`,
+    )
+    .all(...params) as unknown as StockTakeExportRow[];
 }

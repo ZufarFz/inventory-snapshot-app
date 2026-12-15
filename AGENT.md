@@ -21,7 +21,10 @@ D:\InventoryReport\
 
 * Inisialisasi tabel dan index **wajib** selalu memakai `CREATE TABLE IF NOT EXISTS` dan `CREATE INDEX IF NOT EXISTS`.
 * **Dilarang keras** melakukan `DROP TABLE` atau menghapus data saat *startup*.
-* Perubahan struktur tabel atau penambahan kolom pada versi baru **wajib** dilakukan secara inkremental menggunakan `PRAGMA user_version` (migrasi aman tanpa menghilangkan data lama). Saat ini skema berada pada `user_version = 4`.
+* Perubahan struktur tabel atau penambahan kolom pada versi baru **wajib** dilakukan secara inkremental menggunakan `PRAGMA user_version` (migrasi aman tanpa menghilangkan data lama). Saat ini skema berada pada `user_version = 6`.
+* **Aturan Indexing & Query Case-Insensitive:**
+  * Semua query filter atau `JOIN` teks yang bersifat case-insensitive **wajib** memakai ekspresi yang sama persis dengan expression index di `src/main/db/schema.ts`, yaitu `UPPER(TRIM(kolom))`, agar SQLite selalu dapat memanfaatkan index dan tidak melakukan *full table scan*.
+  * Untuk query agregasi besar (seperti Laporan POS pada `inventory_snapshot`), lakukan filter dan `GROUP BY` pada tabel snapshot terlebih dahulu sebelum `LEFT JOIN` ke tabel mapping (`genre_mappings`).
 
 ## 3. Pengaturan Watch Folder & Kontrol Akses Berbasis Role
 

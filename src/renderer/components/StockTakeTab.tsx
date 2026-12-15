@@ -47,6 +47,7 @@ export const StockTakeTab: React.FC<StockTakeTabProps> = ({
   const [comparePage, setComparePage] = useState(1);
   const [compareLoading, setCompareLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportingSessionId, setExportingSessionId] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadSessions = useCallback(async () => {
@@ -151,21 +152,39 @@ export const StockTakeTab: React.FC<StockTakeTabProps> = ({
     }
   };
 
-  const handleExport = async () => {
-    if (!targetCompareId) return;
-    setExporting(true);
+  const runExport = async (
+    sessionId: number,
+    statusFilter: 'all' | 'matched' | 'missing' | 'mine',
+    search: string,
+    setBusy: (busy: boolean) => void,
+  ) => {
+    setBusy(true);
+    setNotice(null);
     try {
-      const res = await window.electronAPI.exportStockTake(
-        targetCompareId,
-        compareStatus,
-        compareSearch,
-      );
+      const res = await window.electronAPI.exportStockTake(sessionId, statusFilter, search);
       if (res) {
         setNotice(`Berhasil export ${res.count.toLocaleString('id-ID')} baris ke ${res.savedPath}`);
       }
+    } catch (err) {
+      setWarningMessage(err instanceof Error ? err.message : 'Gagal export Stock Take.');
     } finally {
-      setExporting(false);
+      setBusy(false);
     }
+  };
+
+  const handleExport = () =>
+    targetCompareId ? runExport(targetCompareId, compareStatus, compareSearch, setExporting) : Promise.resolve();
+
+  const handleExportSession = (sessionId: number) =>
+    runExport(sessionId, 'all', '', (busy) => setExportingSessionId(busy ? sessionId : null));
+
+  const onStatusFilter = (st: 'all' | 'matched' | 'missing' | 'mine') => {
+    setCompareStatus(st);
+    setComparePage(1);
+  };
+  const onSearchChange = (q: string) => {
+    setCompareSearch(q);
+    setComparePage(1);
   };
 
   return (
@@ -210,14 +229,8 @@ export const StockTakeTab: React.FC<StockTakeTabProps> = ({
               page={comparePage}
               loading={compareLoading}
               exporting={exporting}
-              onChangeStatusFilter={(st) => {
-                setCompareStatus(st);
-                setComparePage(1);
-              }}
-              onChangeSearch={(q) => {
-                setCompareSearch(q);
-                setComparePage(1);
-              }}
+              onChangeStatusFilter={onStatusFilter}
+              onChangeSearch={onSearchChange}
               onChangePage={setComparePage}
               onExport={handleExport}
             />
@@ -232,12 +245,14 @@ export const StockTakeTab: React.FC<StockTakeTabProps> = ({
         <StockTakeListPanel
           sessions={sessions}
           hasActiveSession={Boolean(activeSession)}
+          exportingSessionId={exportingSessionId}
           onOpenDetail={(s) => {
             setDetailSession(s);
             setCompareStatus('all');
             setCompareSearch('');
             setComparePage(1);
           }}
+          onExportSession={handleExportSession}
           onReopenSession={handleReopenSession}
           onCloseSession={handleCloseSession}
         />
@@ -252,14 +267,8 @@ export const StockTakeTab: React.FC<StockTakeTabProps> = ({
           page={comparePage}
           loading={compareLoading}
           exporting={exporting}
-          onChangeStatusFilter={(st) => {
-            setCompareStatus(st);
-            setComparePage(1);
-          }}
-          onChangeSearch={(q) => {
-            setCompareSearch(q);
-            setComparePage(1);
-          }}
+          onChangeStatusFilter={onStatusFilter}
+          onChangeSearch={onSearchChange}
           onChangePage={setComparePage}
           onExport={handleExport}
           onClose={() => setDetailSession(null)}

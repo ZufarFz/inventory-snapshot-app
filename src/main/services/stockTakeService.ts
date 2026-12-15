@@ -137,15 +137,13 @@ export function exportStockTakeFile(
   search?: string,
   scannedBy?: string | null,
 ): { savedPath: string; count: number } {
-  const res = db.compareStockTake(stockTakeId, {
+  const rows = db.getStockTakeExportRows(stockTakeId, {
     statusFilter,
     search,
     scannedBy,
-    page: 1,
-    pageSize: 200000,
   });
-  exportStockTakeToFile(res.rows, destPath);
-  return { savedPath: destPath, count: res.rows.length };
+  exportStockTakeToFile(rows, destPath);
+  return { savedPath: destPath, count: rows.length };
 }
 
 export function exportStockTakeBuffer(
@@ -156,18 +154,16 @@ export function exportStockTakeBuffer(
   format: 'xlsx' | 'csv' = 'xlsx',
   scannedBy?: string | null,
 ): { buffer: Buffer; fileName: string; count: number } {
-  const res = db.compareStockTake(stockTakeId, {
+  const rows = db.getStockTakeExportRows(stockTakeId, {
     statusFilter,
     search,
     scannedBy,
-    page: 1,
-    pageSize: 200000,
   });
-  const buffer = exportStockTakeToBuffer(res.rows, format);
+  const buffer = exportStockTakeToBuffer(rows, format);
   const datePart = new Date().toISOString().slice(0, 10);
   return {
     buffer,
     fileName: `stock_take_${stockTakeId}_${datePart}.${format}`,
-    count: res.rows.length,
+    count: rows.length,
   };
 }

@@ -30,4 +30,4 @@ export interface UpsertFileInput {
 
 export type SqlParam = string | number | bigint | Uint8Array | null;
 
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;

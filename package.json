@@ -20,6 +20,7 @@
   "build": {
     "appId": "com.inventory.snapshotstok",
     "productName": "Inventory Report",
+    "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "output": "release"
     },
