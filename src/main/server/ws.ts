@@ -9,22 +9,30 @@ export class LanWebSocketHub {
   private clients = new Set<WebSocket>();
   private heartbeatTimer: NodeJS.Timeout | null = null;
 
-  constructor(private readonly db: SnapshotDatabase) {
+  constructor(
+    private readonly db: SnapshotDatabase,
+    private readonly onClientsChanged?: (count: number) => void,
+  ) {
     this.wss = new WebSocketServer({ noServer: true });
     this.wss.on('connection', (ws: WebSocket) => {
       this.clients.add(ws);
       (ws as WebSocket & { isAlive?: boolean }).isAlive = true;
+      this.notifyClientsChanged();
 
       ws.on('pong', () => {
         (ws as WebSocket & { isAlive?: boolean }).isAlive = true;
       });
 
       ws.on('close', () => {
-        this.clients.delete(ws);
+        if (this.clients.delete(ws)) {
+          this.notifyClientsChanged();
+        }
       });
 
       ws.on('error', () => {
-        this.clients.delete(ws);
+        if (this.clients.delete(ws)) {
+          this.notifyClientsChanged();
+        }
       });
 
       ws.send(
@@ -36,17 +44,26 @@ export class LanWebSocketHub {
     });
 
     this.heartbeatTimer = setInterval(() => {
+      let removed = false;
       for (const ws of this.clients) {
         const sock = ws as WebSocket & { isAlive?: boolean };
         if (sock.isAlive === false) {
           this.clients.delete(ws);
           ws.terminate();
+          removed = true;
           continue;
         }
         sock.isAlive = false;
         ws.ping();
       }
+      if (removed) {
+        this.notifyClientsChanged();
+      }
     }, 30_000);
+  }
+
+  private notifyClientsChanged(): void {
+    this.onClientsChanged?.(this.clients.size);
   }
 
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {

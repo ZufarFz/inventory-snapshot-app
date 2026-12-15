@@ -93,6 +93,22 @@ export function closeStockTake(db: DatabaseSync, id: number): StockTakeSession {
   return getStockTakeById(db, id)!;
 }
 
+export function reopenStockTake(db: DatabaseSync, id: number): StockTakeSession {
+  const session = getStockTakeById(db, id);
+  if (!session) throw new Error('Sesi Stock Take tidak ditemukan.');
+  if (session.status === 'active') return session;
+
+  const existingActive = getActiveStockTake(db);
+  if (existingActive) {
+    throw new Error(
+      `Masih ada sesi Stock Take aktif ("${existingActive.file_name}"). Tutup sesi aktif terlebih dahulu.`,
+    );
+  }
+
+  db.prepare(`UPDATE stock_takes SET status = 'active', closed_at = NULL WHERE id = ?`).run(id);
+  return getStockTakeById(db, id)!;
+}
+
 export function recordStockTakeScan(
   db: DatabaseSync,
   stockTakeId: number,
@@ -147,7 +163,7 @@ export function recordStockTakeScan(
 
   const scan = db
     .prepare(
-      `SELECT sc.*, s.BranchName, s.Warehouse, s.Genre, s.SKU, s.Weight
+      `SELECT sc.*, s.BranchName, s.Warehouse, s.Genre, s.Category, s.Metal, s.SKU, s.Quantity, s.Weight
        FROM stock_take_scans sc
        LEFT JOIN inventory_snapshot s
          ON s.uploaded_file_id = ? AND s.Code = sc.barcode

@@ -22,6 +22,8 @@ export interface LanHttpServerOptions {
   getSettings: () => AppSettings;
   onSettingsUpdated: (next: AppSettings) => void;
   getAppVersion: () => string;
+  onProgress?: (event: UploadProgressEvent) => void;
+  onDataChanged?: (scope: DataChangedScope) => void;
 }
 
 export class LanHttpServer {
@@ -48,7 +50,9 @@ export class LanHttpServer {
     }
 
     const app = express();
-    const wsHub = new LanWebSocketHub(this.options.db);
+    const wsHub = new LanWebSocketHub(this.options.db, () => {
+      this.options.onDataChanged?.('lan');
+    });
     this.wsHub = wsHub;
 
     mountApiRoutes(app, {
@@ -58,8 +62,14 @@ export class LanHttpServer {
       onSettingsUpdated: this.options.onSettingsUpdated,
       getAppVersion: this.options.getAppVersion,
       getLanStatus: () => this.getStatus(),
-      broadcastProgress: (evt) => this.broadcastProgress(evt),
-      broadcastDataChanged: (scope) => this.broadcastDataChanged(scope),
+      broadcastProgress: (evt) => {
+        this.wsHub?.broadcastProgress(evt);
+        this.options.onProgress?.(evt);
+      },
+      broadcastDataChanged: (scope) => {
+        this.wsHub?.broadcastDataChanged(scope);
+        this.options.onDataChanged?.(scope);
+      },
     });
 
     if (enableWebUI) {

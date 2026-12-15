@@ -11,7 +11,7 @@ export function getLogsAuthStatus(
   session: LogsSessionState,
 ): LogsAuthStatus {
   return {
-    isConfigured: db.hasAdminAuth() || db.hasAnyUsers(),
+    isConfigured: db.hasAnyUsers(),
     isAuthenticated: session.authenticated,
     username: session.username,
   };
@@ -22,11 +22,11 @@ export function setupLogsAuth(
   username: string,
   password: string,
 ): LogsAuthStatus {
-  db.setupAdminAuth(username, password);
+  const created = db.setupFirstAdminUser(username, password);
   return {
     isConfigured: true,
     isAuthenticated: true,
-    username: username.trim(),
+    username: created.username,
   };
 }
 
@@ -35,14 +35,14 @@ export function loginLogs(
   username: string,
   password: string,
 ): LogsAuthStatus {
-  const ok = db.verifyAdminAuth(username, password);
-  if (!ok) {
+  const user = db.verifyUserCredentials(username, password);
+  if (!user || user.role !== 'admin') {
     throw new Error('Username atau password salah.');
   }
   return {
     isConfigured: true,
     isAuthenticated: true,
-    username: username.trim(),
+    username: user.username,
   };
 }
 

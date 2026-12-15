@@ -6,47 +6,11 @@ function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 64).toString('hex');
 }
 
-export function hasAdminAuth(db: DatabaseSync): boolean {
-  const row = db
-    .prepare('SELECT COUNT(*) AS c FROM admin_auth')
-    .get() as unknown as { c: number };
-  return row.c > 0;
-}
-
 export function hasAnyUsers(db: DatabaseSync): boolean {
   const row = db
     .prepare('SELECT COUNT(*) AS c FROM users')
     .get() as unknown as { c: number };
   return row.c > 0;
-}
-
-export function setupAdminAuth(db: DatabaseSync, username: string, password: string): void {
-  const cleanUser = username.trim();
-  if (!cleanUser || password.length < 4) {
-    throw new Error('Username wajib diisi dan password minimal 4 karakter.');
-  }
-  if (hasAdminAuth(db)) {
-    throw new Error('Akun admin logs sudah dikonfigurasi.');
-  }
-
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = hashPassword(password, salt);
-  const nowIso = new Date().toISOString();
-  db
-    .prepare(
-      `INSERT INTO admin_auth (id, username, password_hash, password_salt, updated_at)
-       VALUES (1, ?, ?, ?, ?)`,
-    )
-    .run(cleanUser, hash, salt, nowIso);
-
-  if (!hasAnyUsers(db)) {
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO users (username, password_hash, password_salt, role, created_at, updated_at)
-         VALUES (?, ?, ?, 'admin', ?, ?)`,
-      )
-      .run(cleanUser, hash, salt, nowIso, nowIso);
-  }
 }
 
 export function verifyUserCredentials(
@@ -76,45 +40,29 @@ export function verifyUserCredentials(
   };
 }
 
-export function verifyAdminAuth(db: DatabaseSync, username: string, password: string): boolean {
-  const row = db
-    .prepare('SELECT username, password_hash, password_salt FROM admin_auth WHERE id = 1')
-    .get() as unknown as
-    | { username: string; password_hash: string; password_salt: string }
-    | undefined;
-
-  if (!row) {
-    const user = verifyUserCredentials(db, username, password);
-    return Boolean(user && user.role === 'admin');
-  }
-  if (row.username !== username.trim()) return false;
-
-  const candidateHex = hashPassword(password, row.password_salt);
-  const bufA = Buffer.from(candidateHex, 'hex');
-  const bufB = Buffer.from(row.password_hash, 'hex');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
 export function changeAdminPassword(
   db: DatabaseSync,
   currentPassword: string,
   newUsername: string,
   newPassword: string,
 ): boolean {
-  const row = db
-    .prepare('SELECT username, password_hash, password_salt FROM admin_auth WHERE id = 1')
-    .get() as unknown as
-    | { username: string; password_hash: string; password_salt: string }
-    | undefined;
+  const admins = db
+    .prepare("SELECT id, username, password_hash, password_salt FROM users WHERE role = 'admin' ORDER BY id ASC")
+    .all() as unknown as Array<{
+      id: number;
+      username: string;
+      password_hash: string;
+      password_salt: string;
+    }>;
 
-  if (!row) return false;
-  const currentHex = hashPassword(currentPassword, row.password_salt);
-  const bufA = Buffer.from(currentHex, 'hex');
-  const bufB = Buffer.from(row.password_hash, 'hex');
-  if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
-    return false;
-  }
+  const matchedAdmin = admins.find((row) => {
+    const currentHex = hashPassword(currentPassword, row.password_salt);
+    const bufA = Buffer.from(currentHex, 'hex');
+    const bufB = Buffer.from(row.password_hash, 'hex');
+    return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+  });
+
+  if (!matchedAdmin) return false;
 
   const cleanUser = newUsername.trim();
   if (!cleanUser || newPassword.length < 4) {
@@ -124,18 +72,12 @@ export function changeAdminPassword(
   const nextSalt = crypto.randomBytes(16).toString('hex');
   const nextHash = hashPassword(newPassword, nextSalt);
   const nowIso = new Date().toISOString();
-  db
-    .prepare(
-      'UPDATE admin_auth SET username = ?, password_hash = ?, password_salt = ?, updated_at = ? WHERE id = 1',
-    )
-    .run(cleanUser, nextHash, nextSalt, nowIso);
 
   db
     .prepare(
-      `UPDATE users SET username = ?, password_hash = ?, password_salt = ?, updated_at = ?
-       WHERE username = ? AND role = 'admin'`,
+      'UPDATE users SET username = ?, password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?',
     )
-    .run(cleanUser, nextHash, nextSalt, nowIso, row.username);
+    .run(cleanUser, nextHash, nextSalt, nowIso, matchedAdmin.id);
   return true;
 }
 
@@ -186,24 +128,7 @@ export function setupFirstAdminUser(
   if (hasAnyUsers(db)) {
     throw new Error('Akun admin awal sudah terdaftar.');
   }
-  const created = createUser(db, username, password, 'admin');
-  if (!hasAdminAuth(db)) {
-    const row = db
-      .prepare('SELECT username, password_hash, password_salt, updated_at FROM users WHERE id = ?')
-      .get(created.id) as unknown as {
-        username: string;
-        password_hash: string;
-        password_salt: string;
-        updated_at: string;
-      };
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO admin_auth (id, username, password_hash, password_salt, updated_at)
-         VALUES (1, ?, ?, ?, ?)`,
-      )
-      .run(row.username, row.password_hash, row.password_salt, row.updated_at);
-  }
-  return created;
+  return createUser(db, username, password, 'admin');
 }
 
 export function listUsers(db: DatabaseSync): UserRecord[] {

@@ -1,15 +1,40 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, Menu, nativeImage, Tray } from 'electron';
 import type { MainAppContext } from './appContext';
 import { executeManualBackup } from './services/backupService';
 
+const FALLBACK_TRAY_ICON_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAH0lEQVQ4T2NkYPj/n4EBCxg1gBQw6gYqGHUDFQw1AwC2vQIRsX9V2QAAAABJRU5ErkJggg==';
+
+function resolveAppIcon(): Electron.NativeImage | undefined {
+  const candidates = app.isPackaged
+    ? [path.join(__dirname, '..', '..', 'dist', 'icon.png')]
+    : [
+        path.join(__dirname, '..', '..', 'public', 'icon.png'),
+        path.join(__dirname, '..', '..', 'dist', 'icon.png'),
+      ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      const img = nativeImage.createFromPath(candidate);
+      if (!img.isEmpty()) {
+        return img;
+      }
+    }
+  }
+  return undefined;
+}
+
 export function createMainWindow(ctx: MainAppContext): void {
+  const appIcon = resolveAppIcon();
   const win = new BrowserWindow({
     width: 1360,
     height: 860,
     minWidth: 1080,
     minHeight: 700,
     title: 'Inventory Report',
+    icon: appIcon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -45,9 +70,10 @@ export function createMainWindow(ctx: MainAppContext): void {
 
 export function setupSystemTray(ctx: MainAppContext): void {
   if (ctx.tray) return;
-  const iconDataUrl =
-    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAH0lEQVQ4T2NkYPj/n4EBCxg1gBQw6gYqGHUDFQw1AwC2vQIRsX9V2QAAAABJRU5ErkJggg==';
-  const icon = nativeImage.createFromDataURL(iconDataUrl);
+  const appIcon = resolveAppIcon();
+  const icon = appIcon
+    ? appIcon.resize({ width: 32, height: 32 })
+    : nativeImage.createFromDataURL(FALLBACK_TRAY_ICON_URL);
   const tray = new Tray(icon);
   ctx.tray = tray;
   tray.setToolTip('Inventory Report (Background Service)');

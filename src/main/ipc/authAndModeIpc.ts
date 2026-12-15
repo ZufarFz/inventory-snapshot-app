@@ -1,8 +1,9 @@
-import { ipcMain, shell } from 'electron';
+import { app, ipcMain, shell } from 'electron';
 import type { AppMode, AppSettings, ServerLanStatus, UserRole } from '../../shared/types';
 import { normalizeHostUrl } from '../../shared/url';
 import type { MainAppContext } from '../appContext';
 import { scanLanHosts } from '../server/discovery';
+import { getHostFirewallStatus, repairHostFirewall } from '../server/firewall';
 import {
   createUserAccount,
   deleteUserAccount,
@@ -87,6 +88,21 @@ export function registerAuthAndModeIpc(ctx: MainAppContext): void {
   });
 
   ipcMain.handle('server:scanHosts', () => scanLanHosts());
+
+  ipcMain.handle('server:firewallStatus', () => {
+    if (ctx.isClientMode()) {
+      return { supported: false, blocked: false, allowed: true, exePath: '' };
+    }
+    return getHostFirewallStatus(app.getPath('exe'));
+  });
+
+  ipcMain.handle('server:repairFirewall', () => {
+    if (ctx.isClientMode()) {
+      throw new Error('Pengaturan firewall hanya tersedia pada mode Host.');
+    }
+    ctx.requireHostAdmin();
+    return repairHostFirewall(app.getPath('exe'), ctx.currentSettings.server.port);
+  });
 
   ipcMain.handle('server:pingHost', async (_evt, url: string) => {
     const clean = normalizeHostUrl(url);

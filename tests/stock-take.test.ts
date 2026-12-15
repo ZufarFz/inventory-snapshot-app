@@ -8,6 +8,7 @@ import {
   getActiveStockTakeSession,
   listStockTakeScans,
   removeStockTakeScan,
+  reopenStockTakeSession,
   scanStockTakeBarcode,
   startStockTakeSession,
 } from '../src/main/services/stockTakeService';
@@ -75,9 +76,12 @@ describe('Stock Take Feature', () => {
       scanStockTakeBarcode(db, session.id, '9999', { username: 'kasir1' }),
     ).toThrow(/tidak ditemukan/i);
 
-    // Valid scan preserving leading zero
+    // Valid scan preserving leading zero & item details
     const scan1 = scanStockTakeBarcode(db, session.id, '0123', { username: 'kasir1' });
     expect(scan1.scan.barcode).toBe('0123');
+    expect(scan1.scan.SKU).toBe('SKU-1');
+    expect(scan1.scan.Category).toBe('Anting');
+    expect(scan1.scan.Metal).toBe('Gold');
     expect(scan1.session.scanned_count).toBe(1);
 
     // Reject duplicate barcode (1 barcode = 1 item)
@@ -90,13 +94,24 @@ describe('Stock Take Feature', () => {
     expect(listStockTakeScans(db, session.id)).toHaveLength(2);
 
     // Compare summary & filters
-    const cmpAll = compareStockTakeSession(db, session.id, { statusFilter: 'all' });
+    const cmpAll = compareStockTakeSession(db, session.id, {
+      statusFilter: 'all',
+      scannedBy: 'kasir1',
+    });
     expect(cmpAll.summary).toEqual({
       totalSnapshotItems: 3,
       matchedCount: 2,
       missingCount: 1,
+      myScannedCount: 2,
       progressPercent: 67,
     });
+
+    const cmpMineOther = compareStockTakeSession(db, session.id, {
+      statusFilter: 'mine',
+      scannedBy: 'kasir2',
+    });
+    expect(cmpMineOther.summary.myScannedCount).toBe(0);
+    expect(cmpMineOther.rows).toHaveLength(0);
 
     const cmpMissing = compareStockTakeSession(db, session.id, { statusFilter: 'missing' });
     expect(cmpMissing.rows.map((r) => r.Code)).toEqual(['0789']);
@@ -116,7 +131,16 @@ describe('Stock Take Feature', () => {
       scanStockTakeBarcode(db, session.id, '0789', { username: 'kasir1' }),
     ).toThrow();
 
-    // Can start a new session after closing the previous one
+    // Reopen closed session to continue scanning
+    const reopened = reopenStockTakeSession(db, session.id, { username: 'admin1' });
+    expect(reopened.status).toBe('active');
+    expect(getActiveStockTakeSession(db)?.id).toBe(session.id);
+
+    const scanAfterReopen = scanStockTakeBarcode(db, session.id, '0789', { username: 'kasir1' });
+    expect(scanAfterReopen.session.scanned_count).toBe(2);
+
+    // Close again and start a new session
+    closeStockTakeSession(db, session.id, { username: 'admin1' });
     const session2 = startStockTakeSession(db, file1.id, 'Sesi Sore', { username: 'admin1' });
     expect(session2.status).toBe('active');
 

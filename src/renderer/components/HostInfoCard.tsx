@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, Globe, Server } from 'lucide-react';
-import type { ServerLanStatus } from '../../shared/types';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Check, Copy, ExternalLink, Globe, Server, ShieldAlert } from 'lucide-react';
+import type { FirewallStatusInfo, ServerLanStatus } from '../../shared/types';
 
 interface HostInfoCardProps {
   lanStatus: ServerLanStatus;
@@ -16,16 +16,54 @@ export const HostInfoCard: React.FC<HostInfoCardProps> = ({
   const [toggling, setToggling] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [firewallNotice, setFirewallNotice] = useState<string | null>(null);
+  const [firewallStatus, setFirewallStatus] = useState<FirewallStatusInfo | null>(null);
+  const [repairingFirewall, setRepairingFirewall] = useState(false);
+
+  const checkFirewall = useCallback(async () => {
+    if (!canToggle) return;
+    try {
+      setFirewallStatus(await window.electronAPI.getFirewallStatus());
+    } catch {
+      // Ignore check error
+    }
+  }, [canToggle]);
+
+  useEffect(() => {
+    void checkFirewall();
+  }, [checkFirewall, lanStatus.lanEnabled]);
 
   const handleToggle = async () => {
     setToggling(true);
     setError(null);
     try {
       await onToggleLan(!lanStatus.lanEnabled);
+      await checkFirewall();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal mengubah status server LAN.');
     } finally {
       setToggling(false);
+    }
+  };
+
+  const handleRepairFirewall = async () => {
+    setRepairingFirewall(true);
+    setError(null);
+    setFirewallNotice(null);
+    try {
+      const next = await window.electronAPI.repairFirewall();
+      setFirewallStatus(next);
+      if (next.allowed && !next.blocked) {
+        setFirewallNotice('Izin Windows Firewall berhasil diperbaiki dan aktif.');
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal memperbaiki izin Windows Firewall. Pastikan memilih Yes pada UAC.',
+      );
+    } finally {
+      setRepairingFirewall(false);
     }
   };
 
@@ -38,6 +76,12 @@ export const HostInfoCard: React.FC<HostInfoCardProps> = ({
       // Ignore clipboard failures
     }
   };
+
+  const showFirewallWarning =
+    canToggle &&
+    lanStatus.lanEnabled &&
+    firewallStatus?.supported &&
+    (firewallStatus.blocked || !firewallStatus.allowed);
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
@@ -81,9 +125,42 @@ export const HostInfoCard: React.FC<HostInfoCardProps> = ({
         </div>
       )}
 
+      {firewallNotice && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+          {firewallNotice}
+        </div>
+      )}
+
       {lanStatus.error && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
           Error Server: {lanStatus.error}
+        </div>
+      )}
+
+      {showFirewallWarning && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <div className="font-semibold">
+                {firewallStatus.blocked
+                  ? 'Windows Firewall memblokir koneksi masuk'
+                  : 'Izin Windows Firewall belum terdaftar'}
+              </div>
+              <div className="text-amber-800">
+                PC Client atau browser HP mungkin tidak bisa terhubung. Klik tombol di kanan lalu
+                pilih <strong>Yes</strong> pada konfirmasi Windows.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={repairingFirewall}
+            onClick={handleRepairFirewall}
+            className="rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+          >
+            {repairingFirewall ? 'Memperbaiki...' : 'Perbaiki Izin Firewall'}
+          </button>
         </div>
       )}
 

@@ -134,18 +134,6 @@ export class SnapshotDatabase {
     return genreRepo.getGenreReport(this.db, filter);
   }
 
-  hasAdminAuth(): boolean {
-    return authRepo.hasAdminAuth(this.db);
-  }
-
-  setupAdminAuth(username: string, password: string): void {
-    authRepo.setupAdminAuth(this.db, username, password);
-  }
-
-  verifyAdminAuth(username: string, password: string): boolean {
-    return authRepo.verifyAdminAuth(this.db, username, password);
-  }
-
   changeAdminPassword(currentPassword: string, newUsername: string, newPassword: string): boolean {
     return authRepo.changeAdminPassword(this.db, currentPassword, newUsername, newPassword);
   }
@@ -254,6 +242,10 @@ export class SnapshotDatabase {
     return stockTakeRepo.closeStockTake(this.db, id);
   }
 
+  reopenStockTake(id: number): StockTakeSession {
+    return stockTakeRepo.reopenStockTake(this.db, id);
+  }
+
   recordStockTakeScan(
     stockTakeId: number,
     barcode: string,
@@ -273,8 +265,9 @@ export class SnapshotDatabase {
   compareStockTake(
     stockTakeId: number,
     options?: {
-      statusFilter?: 'all' | 'matched' | 'missing';
+      statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
       search?: string;
+      scannedBy?: string | null;
       page?: number;
       pageSize?: number;
     },

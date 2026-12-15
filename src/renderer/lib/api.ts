@@ -55,6 +55,17 @@ export function createWebApi(): ElectronAPI {
 
     scanLanHosts: (): Promise<DiscoveredHost[]> => requestJson('/api/discovery/hosts'),
 
+    getFirewallStatus: async () => ({
+      supported: false,
+      blocked: false,
+      allowed: true,
+      exePath: '',
+    }),
+
+    repairFirewall: async () => {
+      throw new Error('Perbaikan firewall hanya dapat dilakukan dari aplikasi desktop Host.');
+    },
+
     pingHost: async (url: string) => {
       const clean = url.trim().replace(/\/+$/, '');
       const res = await fetch(`${clean}/api/ping`);

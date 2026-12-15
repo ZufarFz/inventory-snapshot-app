@@ -78,6 +78,10 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const unsub = window.electronAPI.onDataChanged((evt) => {
+      if (evt.scope === 'lan') {
+        void window.electronAPI.getLanStatus().then(setLanStatus).catch(() => {});
+        return;
+      }
       setRefreshToken((n) => n + 1);
       if (evt.scope === 'genre') {
         setGenreCache(null);

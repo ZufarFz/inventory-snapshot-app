@@ -10,7 +10,8 @@
     "build:renderer": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:renderer && npm run build:electron",
-    "dist": "npm run build && electron-builder --win",
+    "sync:icon": "node scripts/sync-icon.mjs",
+    "dist": "npm run sync:icon && npm run build && electron-builder --win",
     "build:online-installer": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe /nologo /target:winexe /out:\"release\\Inventory Report Online Installer.exe\" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll installer\\OnlineInstaller.cs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "lint": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
@@ -28,6 +29,7 @@
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "signAndEditExecutable": false,
       "target": [
         {
@@ -37,6 +39,8 @@
       ]
     },
     "nsis": {
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": false,
       "perMachine": true,

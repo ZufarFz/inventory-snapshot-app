@@ -16,6 +16,7 @@ export function createWebStockTakeApi(
   | 'listStockTakes'
   | 'createStockTake'
   | 'closeStockTake'
+  | 'reopenStockTake'
   | 'scanStockTakeBarcode'
   | 'listStockTakeScans'
   | 'deleteStockTakeScan'
@@ -37,6 +38,9 @@ export function createWebStockTakeApi(
     closeStockTake: (stockTakeId: number): Promise<StockTakeSession> =>
       requestJson(`/api/stock-take/${stockTakeId}/close`, { method: 'POST' }),
 
+    reopenStockTake: (stockTakeId: number): Promise<StockTakeSession> =>
+      requestJson(`/api/stock-take/${stockTakeId}/reopen`, { method: 'POST' }),
+
     scanStockTakeBarcode: (stockTakeId: number, barcode: string): Promise<StockTakeScanResult> =>
       requestJson(`/api/stock-take/${stockTakeId}/scan`, {
         method: 'POST',
@@ -55,7 +59,11 @@ export function createWebStockTakeApi(
         body: JSON.stringify(options ?? {}),
       }),
 
-    exportStockTake: (stockTakeId, statusFilter = 'all', search) =>
+    exportStockTake: (
+      stockTakeId,
+      statusFilter: 'all' | 'matched' | 'missing' | 'mine' = 'all',
+      search,
+    ) =>
       downloadBinary(
         `/api/stock-take/${stockTakeId}/export`,
         { statusFilter, search, format: 'xlsx' },

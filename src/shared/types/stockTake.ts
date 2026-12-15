@@ -24,7 +24,10 @@ export interface StockTakeScanRecord {
   BranchName?: string | null;
   Warehouse?: string | null;
   Genre?: string | null;
+  Category?: string | null;
+  Metal?: string | null;
   SKU?: string | null;
+  Quantity?: number | null;
   Weight?: number | null;
 }
 
@@ -60,6 +63,7 @@ export interface StockTakeCompareResult {
     totalSnapshotItems: number;
     matchedCount: number;
     missingCount: number;
+    myScannedCount: number;
     progressPercent: number;
   };
 }

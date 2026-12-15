@@ -240,6 +240,12 @@ export class RemoteHostClient extends AuthClientProxy {
     });
   }
 
+  reopenStockTake(stockTakeId: number): Promise<StockTakeSession> {
+    return this.requestJson<StockTakeSession>(`/api/stock-take/${stockTakeId}/reopen`, {
+      method: 'POST',
+    });
+  }
+
   scanStockTakeBarcode(stockTakeId: number, barcode: string): Promise<StockTakeScanResult> {
     return this.requestJson<StockTakeScanResult>(`/api/stock-take/${stockTakeId}/scan`, {
       method: 'POST',
@@ -262,7 +268,7 @@ export class RemoteHostClient extends AuthClientProxy {
   compareStockTake(
     stockTakeId: number,
     options?: {
-      statusFilter?: 'all' | 'matched' | 'missing';
+      statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
       search?: string;
       page?: number;
       pageSize?: number;
@@ -276,7 +282,7 @@ export class RemoteHostClient extends AuthClientProxy {
 
   exportStockTakeBuffer(
     stockTakeId: number,
-    statusFilter: 'all' | 'matched' | 'missing',
+    statusFilter: 'all' | 'matched' | 'missing' | 'mine',
     search: string | undefined,
     format: 'xlsx' | 'csv',
   ): Promise<{ buffer: Buffer; count: number }> {

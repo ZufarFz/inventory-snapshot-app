@@ -1,8 +1,12 @@
 !macro runCustomInstallSteps
   CreateDirectory "$INSTDIR\..\App_data"
 
+  nsExec::Exec 'netsh advfirewall firewall delete rule name=all program="$INSTDIR\Inventory Report.exe"'
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report App"'
-  nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report App" dir=in action=allow program="$INSTDIR\Inventory Report.exe" enable=yes profile=any'
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report App TCP"'
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report App UDP"'
+  nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report App TCP" dir=in action=allow program="$INSTDIR\Inventory Report.exe" protocol=TCP enable=yes profile=any'
+  nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report App UDP" dir=in action=allow program="$INSTDIR\Inventory Report.exe" protocol=UDP enable=yes profile=any'
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report LAN"'
   nsExec::Exec 'netsh advfirewall firewall add rule name="Inventory Report LAN" dir=in action=allow protocol=TCP localport=3005 profile=any'
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Inventory Report LAN Discovery"'

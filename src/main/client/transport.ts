@@ -21,7 +21,9 @@ export class ClientTransport {
     if (token !== undefined) {
       this.token = token || null;
     }
-    if (changed || !this.ws) {
+    const wsClosed =
+      !this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING;
+    if (changed || wsClosed) {
       this.reconnectWs();
     }
   }
@@ -101,6 +103,9 @@ export class ClientTransport {
       });
 
       ws.on('close', () => {
+        if (this.ws === ws) {
+          this.ws = null;
+        }
         if (!this.closed && this.token && this.hostUrl) {
           this.reconnectTimer = setTimeout(() => {
             this.reconnectWs();

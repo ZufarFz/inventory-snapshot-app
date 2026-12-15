@@ -10,7 +10,8 @@ export type DataChangedScope =
   | 'settings'
   | 'backup'
   | 'logs'
-  | 'stocktake';
+  | 'stocktake'
+  | 'lan';
 
 export interface DataChangedEvent {
   type: 'data:changed';
@@ -119,6 +120,14 @@ export interface ServerLanStatus {
   ips: string[];
   connectedClients: number;
   error?: string | null;
+}
+
+export interface FirewallStatusInfo {
+  supported: boolean;
+  blocked: boolean;
+  allowed: boolean;
+  exePath: string;
+  message?: string;
 }
 
 export interface DiscoveredHost {

@@ -5,12 +5,12 @@ import { formatNumber, formatTimestamp } from '../../format';
 
 export const StockTakeComparePanel: React.FC<{
   compare: StockTakeCompareResult | null;
-  statusFilter: 'all' | 'matched' | 'missing';
+  statusFilter: 'all' | 'matched' | 'missing' | 'mine';
   search: string;
   page: number;
   loading: boolean;
   exporting: boolean;
-  onChangeStatusFilter: (status: 'all' | 'matched' | 'missing') => void;
+  onChangeStatusFilter: (status: 'all' | 'matched' | 'missing' | 'mine') => void;
   onChangeSearch: (q: string) => void;
   onChangePage: (page: number) => void;
   onExport: () => void;
@@ -34,7 +34,7 @@ export const StockTakeComparePanel: React.FC<{
   return (
     <div className="space-y-3">
       {summary && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-xs">
           <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
             <div className="text-slate-500">Total Barang di File</div>
             <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
@@ -53,6 +53,12 @@ export const StockTakeComparePanel: React.FC<{
               {summary.missingCount.toLocaleString('id-ID')}
             </div>
           </div>
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3.5">
+            <div className="text-indigo-800">Scan Saya</div>
+            <div className="mt-1 text-lg font-bold text-indigo-900 tabular-nums">
+              {summary.myScannedCount.toLocaleString('id-ID')}
+            </div>
+          </div>
           <div className="rounded-xl border border-blue-200 bg-blue-50 p-3.5">
             <div className="text-blue-800">Progress Stock Take</div>
             <div className="mt-1 text-lg font-bold text-blue-900 tabular-nums">
@@ -65,7 +71,7 @@ export const StockTakeComparePanel: React.FC<{
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            {(['all', 'missing', 'matched'] as const).map((st) => (
+            {(['all', 'missing', 'matched', 'mine'] as const).map((st) => (
               <button
                 key={st}
                 type="button"
@@ -76,7 +82,13 @@ export const StockTakeComparePanel: React.FC<{
                     : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                {st === 'all' ? 'Semua' : st === 'missing' ? 'Belum Di-scan' : 'Cocok'}
+                {st === 'all'
+                  ? 'Semua'
+                  : st === 'missing'
+                    ? 'Belum Di-scan'
+                    : st === 'matched'
+                      ? 'Cocok'
+                      : 'Scan Saya'}
               </button>
             ))}
 

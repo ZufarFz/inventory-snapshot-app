@@ -7,8 +7,9 @@ export function compareStockTake(
   db: DatabaseSync,
   stockTakeId: number,
   options?: {
-    statusFilter?: 'all' | 'matched' | 'missing';
+    statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
     search?: string;
+    scannedBy?: string | null;
     page?: number;
     pageSize?: number;
   },
@@ -18,6 +19,7 @@ export function compareStockTake(
 
   const statusFilter = options?.statusFilter ?? 'all';
   const search = options?.search?.trim() ?? '';
+  const scannedBy = options?.scannedBy?.trim() ?? '';
   const page = Math.max(1, options?.page ?? 1);
   const pageSize = Math.min(500, Math.max(10, options?.pageSize ?? 50));
   const offset = (page - 1) * pageSize;
@@ -27,19 +29,22 @@ export function compareStockTake(
     .prepare(
       `SELECT
          COUNT(DISTINCT s.Code) AS totalSnapshotItems,
-         COUNT(DISTINCT CASE WHEN sc.id IS NOT NULL THEN s.Code END) AS matchedCount
+         COUNT(DISTINCT CASE WHEN sc.id IS NOT NULL THEN s.Code END) AS matchedCount,
+         COUNT(DISTINCT CASE WHEN sc.id IS NOT NULL AND sc.scanned_by = ? THEN s.Code END) AS myScannedCount
        FROM inventory_snapshot s
        LEFT JOIN stock_take_scans sc
          ON sc.stock_take_id = ? AND sc.barcode = s.Code
        WHERE ${baseWhere}`,
     )
-    .get(stockTakeId, session.uploaded_file_id) as {
+    .get(scannedBy, stockTakeId, session.uploaded_file_id) as {
       totalSnapshotItems: number;
       matchedCount: number;
+      myScannedCount: number;
     };
 
   const totalSnapshotItems = summaryRow.totalSnapshotItems;
   const matchedCount = summaryRow.matchedCount;
+  const myScannedCount = summaryRow.myScannedCount;
   const missingCount = Math.max(0, totalSnapshotItems - matchedCount);
   const progressPercent =
     totalSnapshotItems > 0 ? Math.round((matchedCount / totalSnapshotItems) * 100) : 0;
@@ -51,6 +56,9 @@ export function compareStockTake(
     clauses.push('sc.id IS NOT NULL');
   } else if (statusFilter === 'missing') {
     clauses.push('sc.id IS NULL');
+  } else if (statusFilter === 'mine') {
+    clauses.push('sc.id IS NOT NULL AND sc.scanned_by = ?');
+    params.push(scannedBy);
   }
   if (search) {
     const q = `%${search}%`;
@@ -104,6 +112,7 @@ export function compareStockTake(
       totalSnapshotItems,
       matchedCount,
       missingCount,
+      myScannedCount,
       progressPercent,
     },
   };

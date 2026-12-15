@@ -10,6 +10,7 @@ import {
   listStockTakeScans,
   listStockTakeSessions,
   removeStockTakeScan,
+  reopenStockTakeSession,
   scanStockTakeBarcode,
   startStockTakeSession,
 } from '../services/stockTakeService';
@@ -42,6 +43,17 @@ export function registerStockTakeIpc(ctx: MainAppContext): void {
     if (ctx.isClientMode()) return ctx.ensureRemoteClient().closeStockTake(stockTakeId);
     const actor = ctx.requireHostAdmin();
     return closeStockTakeSession(
+      ctx.ensureHostDb(),
+      stockTakeId,
+      { userId: actor.id, username: actor.username, clientIp: '127.0.0.1' },
+      ctx.broadcastDataChanged,
+    );
+  });
+
+  ipcMain.handle('stocktake:reopen', (_evt, stockTakeId: number) => {
+    if (ctx.isClientMode()) return ctx.ensureRemoteClient().reopenStockTake(stockTakeId);
+    const actor = ctx.requireHostAdmin();
+    return reopenStockTakeSession(
       ctx.ensureHostDb(),
       stockTakeId,
       { userId: actor.id, username: actor.username, clientIp: '127.0.0.1' },
@@ -85,7 +97,7 @@ export function registerStockTakeIpc(ctx: MainAppContext): void {
       _evt,
       stockTakeId: number,
       options?: {
-        statusFilter?: 'all' | 'matched' | 'missing';
+        statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
         search?: string;
         page?: number;
         pageSize?: number;
@@ -94,7 +106,11 @@ export function registerStockTakeIpc(ctx: MainAppContext): void {
       if (ctx.isClientMode()) {
         return ctx.ensureRemoteClient().compareStockTake(stockTakeId, options);
       }
-      return compareStockTakeSession(ctx.ensureHostDb(), stockTakeId, options);
+      const actor = ctx.getHostAuthUser();
+      return compareStockTakeSession(ctx.ensureHostDb(), stockTakeId, {
+        ...options,
+        scannedBy: actor?.username ?? null,
+      });
     },
   );
 
@@ -103,7 +119,7 @@ export function registerStockTakeIpc(ctx: MainAppContext): void {
     async (
       _evt,
       stockTakeId: number,
-      statusFilter: 'all' | 'matched' | 'missing' = 'all',
+      statusFilter: 'all' | 'matched' | 'missing' | 'mine' = 'all',
       search?: string,
     ) => {
       if (!ctx.mainWindow) return null;
@@ -129,12 +145,14 @@ export function registerStockTakeIpc(ctx: MainAppContext): void {
         return { savedPath: result.filePath, count: out.count };
       }
 
+      const actor = ctx.getHostAuthUser();
       return exportStockTakeFile(
         ctx.ensureHostDb(),
         stockTakeId,
         result.filePath,
         statusFilter,
         search,
+        actor?.username ?? null,
       );
     },
   );

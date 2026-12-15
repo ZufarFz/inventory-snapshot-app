@@ -1,13 +1,5 @@
 import React, { useState } from 'react';
-import {
-  CheckSquare,
-  ClipboardList,
-  Lock,
-  Play,
-  Plus,
-  ScanBarcode,
-  X,
-} from 'lucide-react';
+import { ClipboardList, Lock, Play, Plus, ScanBarcode, X } from 'lucide-react';
 import type { StockTakeSession, UploadedFileRecord } from '../../../shared/types';
 import { formatTimestamp } from '../../format';
 
@@ -63,11 +55,9 @@ export const StockTakeTopBar: React.FC<{
 
 export const StockTakeActiveBanner: React.FC<{
   session: StockTakeSession;
-  scanSubView: 'scan' | 'compare';
   isAdmin: boolean;
-  onChangeSubView: (view: 'scan' | 'compare') => void;
   onCloseSession: () => void;
-}> = ({ session, scanSubView, isAdmin, onChangeSubView, onCloseSession }) => (
+}> = ({ session, isAdmin, onCloseSession }) => (
   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
     <div>
       <div className="flex items-center gap-2">
@@ -85,42 +75,16 @@ export const StockTakeActiveBanner: React.FC<{
       </p>
     </div>
 
-    <div className="flex flex-wrap items-center gap-2">
+    {isAdmin && (
       <button
         type="button"
-        onClick={() => onChangeSubView('scan')}
-        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-          scanSubView === 'scan'
-            ? 'bg-slate-900 text-white'
-            : 'border border-slate-300 bg-white text-slate-700'
-        }`}
+        onClick={onCloseSession}
+        className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
       >
-        <ScanBarcode className="h-3.5 w-3.5" />
-        Input Scan
+        <Lock className="h-3.5 w-3.5" />
+        Tutup Sesi
       </button>
-      <button
-        type="button"
-        onClick={() => onChangeSubView('compare')}
-        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-          scanSubView === 'compare'
-            ? 'bg-slate-900 text-white'
-            : 'border border-slate-300 bg-white text-slate-700'
-        }`}
-      >
-        <CheckSquare className="h-3.5 w-3.5" />
-        Hasil Compare
-      </button>
-      {isAdmin && (
-        <button
-          type="button"
-          onClick={onCloseSession}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
-        >
-          <Lock className="h-3.5 w-3.5" />
-          Tutup Sesi
-        </button>
-      )}
-    </div>
+    )}
   </div>
 );
 

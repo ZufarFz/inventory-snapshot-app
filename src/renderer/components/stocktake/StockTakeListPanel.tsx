@@ -1,14 +1,15 @@
 import React from 'react';
-import { CheckSquare, Lock } from 'lucide-react';
+import { Eye, Lock, RotateCcw } from 'lucide-react';
 import type { StockTakeSession } from '../../../shared/types';
 import { formatTimestamp } from '../../format';
 
 export const StockTakeListPanel: React.FC<{
   sessions: StockTakeSession[];
-  selectedSessionId: number | null;
-  onSelectForCompare: (sessionId: number) => void;
+  hasActiveSession: boolean;
+  onOpenDetail: (session: StockTakeSession) => void;
+  onReopenSession: (sessionId: number) => void;
   onCloseSession: (sessionId: number) => void;
-}> = ({ sessions, selectedSessionId, onSelectForCompare, onCloseSession }) => (
+}> = ({ sessions, hasActiveSession, onOpenDetail, onReopenSession, onCloseSession }) => (
   <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
     <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-600">
       Daftar Sesi Stock Take ({sessions.length})
@@ -36,10 +37,7 @@ export const StockTakeListPanel: React.FC<{
             </tr>
           ) : (
             sessions.map((s) => (
-              <tr
-                key={s.id}
-                className={`hover:bg-slate-50 ${selectedSessionId === s.id ? 'bg-blue-50/40' : ''}`}
-              >
+              <tr key={s.id} className="hover:bg-slate-50">
                 <td className="px-4 py-2.5 font-mono text-slate-500">#{s.id}</td>
                 <td className="px-4 py-2.5">
                   <span
@@ -70,13 +68,13 @@ export const StockTakeListPanel: React.FC<{
                   <div className="inline-flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => onSelectForCompare(s.id)}
+                      onClick={() => onOpenDetail(s)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                     >
-                      <CheckSquare className="h-3 w-3" />
-                      Hasil Compare
+                      <Eye className="h-3 w-3" />
+                      Detail
                     </button>
-                    {s.status === 'active' && (
+                    {s.status === 'active' ? (
                       <button
                         type="button"
                         onClick={() => onCloseSession(s.id)}
@@ -84,6 +82,21 @@ export const StockTakeListPanel: React.FC<{
                       >
                         <Lock className="h-3 w-3" />
                         Tutup
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={hasActiveSession}
+                        title={
+                          hasActiveSession
+                            ? 'Tutup sesi yang sedang aktif terlebih dahulu'
+                            : 'Lanjutkan kembali sesi stock take ini'
+                        }
+                        onClick={() => onReopenSession(s.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 disabled:opacity-40"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Lanjutkan
                       </button>
                     )}
                   </div>

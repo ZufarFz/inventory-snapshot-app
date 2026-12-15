@@ -163,21 +163,21 @@ describe('POS Report, Multi-User Auth, Bootstrap & LAN Security', () => {
     expect(logs.rows[0].new_row_count).toBe(2);
     expect(logs.rows[1].action_type).toBe('UPLOAD_BARU');
 
-    expect(db.hasAdminAuth()).toBe(false);
-    db.setupAdminAuth('superadmin', 'rahasia123');
-    expect(db.hasAdminAuth()).toBe(true);
-    expect(db.verifyAdminAuth('superadmin', 'rahasia123')).toBe(true);
-    expect(db.verifyAdminAuth('superadmin', 'salah')).toBe(false);
-    expect(db.verifyAdminAuth('userlain', 'rahasia123')).toBe(false);
+    expect(db.hasAnyUsers()).toBe(false);
+    db.setupFirstAdminUser('superadmin', 'rahasia123');
+    expect(db.hasAnyUsers()).toBe(true);
+    expect(db.verifyUserCredentials('superadmin', 'rahasia123')?.role).toBe('admin');
+    expect(db.verifyUserCredentials('superadmin', 'salah')).toBeNull();
+    expect(db.verifyUserCredentials('userlain', 'rahasia123')).toBeNull();
 
     expect(db.changeAdminPassword('salah', 'superadmin', 'baru1234')).toBe(false);
     expect(db.changeAdminPassword('rahasia123', 'admin2', 'baru1234')).toBe(true);
-    expect(db.verifyAdminAuth('admin2', 'baru1234')).toBe(true);
+    expect(db.verifyUserCredentials('admin2', 'baru1234')?.role).toBe('admin');
 
     db.close();
   });
 
-  it('migrates legacy admin_auth into users v4, manages sessions, audit trail, and CIDR allowlist', () => {
+  it('manages users, sessions, audit trail, and CIDR allowlist', () => {
     const root = makeTempDir();
     const dataDir = path.join(root, 'data');
     fs.mkdirSync(dataDir, { recursive: true });

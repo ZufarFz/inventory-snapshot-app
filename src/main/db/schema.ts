@@ -3,35 +3,6 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { DatabaseInfo } from '../../shared/types';
 import { CURRENT_SCHEMA_VERSION } from './types';
 
-function migrateAdminAuthToUsers(db: DatabaseSync): void {
-  const usersCount = (
-    db.prepare('SELECT COUNT(*) AS c FROM users').get() as unknown as { c: number }
-  ).c;
-  if (usersCount > 0) return;
-
-  const adminRow = db
-    .prepare('SELECT username, password_hash, password_salt, updated_at FROM admin_auth WHERE id = 1')
-    .get() as unknown as
-    | { username: string; password_hash: string; password_salt: string; updated_at: string }
-    | undefined;
-
-  if (adminRow) {
-    const nowIso = new Date().toISOString();
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO users (username, password_hash, password_salt, role, created_at, updated_at)
-         VALUES (?, ?, ?, 'admin', ?, ?)`,
-      )
-      .run(
-        adminRow.username,
-        adminRow.password_hash,
-        adminRow.password_salt,
-        adminRow.updated_at || nowIso,
-        adminRow.updated_at || nowIso,
-      );
-  }
-}
-
 export function initializeDatabaseSchema(db: DatabaseSync): void {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
@@ -107,14 +78,6 @@ export function initializeDatabaseSchema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_change_logs_created_at ON change_logs(created_at DESC);
 
-    CREATE TABLE IF NOT EXISTS admin_auth (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      username TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      password_salt TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE,
@@ -174,8 +137,6 @@ export function initializeDatabaseSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_stock_take_scans_session
       ON stock_take_scans(stock_take_id, barcode);
   `);
-
-  migrateAdminAuthToUsers(db);
 
   if (currentVersion < CURRENT_SCHEMA_VERSION) {
     db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);

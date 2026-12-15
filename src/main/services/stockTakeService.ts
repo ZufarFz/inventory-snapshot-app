@@ -59,6 +59,24 @@ export function closeStockTakeSession(
   return closed;
 }
 
+export function reopenStockTakeSession(
+  db: SnapshotDatabase,
+  stockTakeId: number,
+  actor?: StockTakeActor,
+  onDataChanged?: (scope: DataChangedScope) => void,
+): StockTakeSession {
+  const reopened = db.reopenStockTake(stockTakeId);
+  db.recordAudit({
+    userId: actor?.userId,
+    username: actor?.username,
+    action: 'STOCK_TAKE_REOPEN',
+    detail: `Lanjutkan Stock Take #${reopened.id} (${reopened.file_name})`,
+    clientIp: actor?.clientIp,
+  });
+  onDataChanged?.('stocktake');
+  return reopened;
+}
+
 export function scanStockTakeBarcode(
   db: SnapshotDatabase,
   stockTakeId: number,
@@ -101,8 +119,9 @@ export function compareStockTakeSession(
   db: SnapshotDatabase,
   stockTakeId: number,
   options?: {
-    statusFilter?: 'all' | 'matched' | 'missing';
+    statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
     search?: string;
+    scannedBy?: string | null;
     page?: number;
     pageSize?: number;
   },
@@ -114,12 +133,14 @@ export function exportStockTakeFile(
   db: SnapshotDatabase,
   stockTakeId: number,
   destPath: string,
-  statusFilter: 'all' | 'matched' | 'missing' = 'all',
+  statusFilter: 'all' | 'matched' | 'missing' | 'mine' = 'all',
   search?: string,
+  scannedBy?: string | null,
 ): { savedPath: string; count: number } {
   const res = db.compareStockTake(stockTakeId, {
     statusFilter,
     search,
+    scannedBy,
     page: 1,
     pageSize: 200000,
   });
@@ -130,13 +151,15 @@ export function exportStockTakeFile(
 export function exportStockTakeBuffer(
   db: SnapshotDatabase,
   stockTakeId: number,
-  statusFilter: 'all' | 'matched' | 'missing' = 'all',
+  statusFilter: 'all' | 'matched' | 'missing' | 'mine' = 'all',
   search?: string,
   format: 'xlsx' | 'csv' = 'xlsx',
+  scannedBy?: string | null,
 ): { buffer: Buffer; fileName: string; count: number } {
   const res = db.compareStockTake(stockTakeId, {
     statusFilter,
     search,
+    scannedBy,
     page: 1,
     pageSize: 200000,
   });

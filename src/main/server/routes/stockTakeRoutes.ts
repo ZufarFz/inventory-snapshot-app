@@ -7,6 +7,7 @@ import {
   listStockTakeScans,
   listStockTakeSessions,
   removeStockTakeScan,
+  reopenStockTakeSession,
   scanStockTakeBarcode,
   startStockTakeSession,
 } from '../../services/stockTakeService';
@@ -79,6 +80,34 @@ export function registerStockTakeRoutes(app: Express, ctx: RouteContext): void {
     },
   );
 
+  app.post(
+    '/api/stock-take/:id/reopen',
+    requireAuth,
+    requireAdmin,
+    (req: AuthenticatedRequest, res) => {
+      try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id)) {
+          res.status(400).json({ error: 'ID sesi tidak valid.' });
+          return;
+        }
+        const reopened = reopenStockTakeSession(
+          db,
+          id,
+          {
+            userId: req.authUser?.userId,
+            username: req.authUser?.username,
+            clientIp: req.clientIp,
+          },
+          broadcastDataChanged,
+        );
+        res.json(reopened);
+      } catch (err) {
+        sendError(res, err, 400);
+      }
+    },
+  );
+
   app.post('/api/stock-take/:id/scan', requireAuth, (req: AuthenticatedRequest, res) => {
     try {
       const id = Number(req.params.id);
@@ -137,7 +166,7 @@ export function registerStockTakeRoutes(app: Express, ctx: RouteContext): void {
     }
   });
 
-  app.post('/api/stock-take/:id/compare', requireAuth, (req, res) => {
+  app.post('/api/stock-take/:id/compare', requireAuth, (req: AuthenticatedRequest, res) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id)) {
@@ -145,18 +174,23 @@ export function registerStockTakeRoutes(app: Express, ctx: RouteContext): void {
         return;
       }
       const options = (req.body ?? {}) as {
-        statusFilter?: 'all' | 'matched' | 'missing';
+        statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
         search?: string;
         page?: number;
         pageSize?: number;
       };
-      res.json(compareStockTakeSession(db, id, options));
+      res.json(
+        compareStockTakeSession(db, id, {
+          ...options,
+          scannedBy: req.authUser?.username ?? null,
+        }),
+      );
     } catch (err) {
       sendError(res, err, 400);
     }
   });
 
-  app.post('/api/stock-take/:id/export', requireAuth, (req, res) => {
+  app.post('/api/stock-take/:id/export', requireAuth, (req: AuthenticatedRequest, res) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id)) {
@@ -164,12 +198,19 @@ export function registerStockTakeRoutes(app: Express, ctx: RouteContext): void {
         return;
       }
       const { statusFilter, search, format } = (req.body ?? {}) as {
-        statusFilter?: 'all' | 'matched' | 'missing';
+        statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
         search?: string;
         format?: 'xlsx' | 'csv';
       };
       const fmt = format === 'csv' ? 'csv' : 'xlsx';
-      const out = exportStockTakeBuffer(db, id, statusFilter ?? 'all', search, fmt);
+      const out = exportStockTakeBuffer(
+        db,
+        id,
+        statusFilter ?? 'all',
+        search,
+        fmt,
+        req.authUser?.username ?? null,
+      );
       res.setHeader(
         'Content-Type',
         fmt === 'csv'

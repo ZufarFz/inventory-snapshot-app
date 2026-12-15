@@ -12,6 +12,7 @@ import type {
   DataChangedEvent,
   DiscoveredHost,
   FilterOptionsResult,
+  FirewallStatusInfo,
   GenreImportPreview,
   GenreImportResult,
   GenreQueryResult,
@@ -42,6 +43,8 @@ export interface ElectronAPI {
   getLanStatus: () => Promise<ServerLanStatus>;
   toggleLanServer: (enabled: boolean) => Promise<ServerLanStatus>;
   scanLanHosts: () => Promise<DiscoveredHost[]>;
+  getFirewallStatus: () => Promise<FirewallStatusInfo>;
+  repairFirewall: () => Promise<FirewallStatusInfo>;
   pingHost: (url: string) => Promise<{ name: string; version: string; mode: string; lanEnabled: boolean }>;
   openExternalUrl: (url: string) => Promise<void>;
   onDataChanged: (cb: (event: DataChangedEvent) => void) => () => void;
@@ -138,13 +141,14 @@ export interface ElectronAPI {
   listStockTakes: () => Promise<StockTakeSession[]>;
   createStockTake: (uploadedFileId: number, title?: string) => Promise<StockTakeSession>;
   closeStockTake: (stockTakeId: number) => Promise<StockTakeSession>;
+  reopenStockTake: (stockTakeId: number) => Promise<StockTakeSession>;
   scanStockTakeBarcode: (stockTakeId: number, barcode: string) => Promise<StockTakeScanResult>;
   listStockTakeScans: (stockTakeId: number, limit?: number) => Promise<StockTakeScanRecord[]>;
   deleteStockTakeScan: (scanId: number) => Promise<StockTakeSession>;
   compareStockTake: (
     stockTakeId: number,
     options?: {
-      statusFilter?: 'all' | 'matched' | 'missing';
+      statusFilter?: 'all' | 'matched' | 'missing' | 'mine';
       search?: string;
       page?: number;
       pageSize?: number;
@@ -152,7 +156,7 @@ export interface ElectronAPI {
   ) => Promise<StockTakeCompareResult>;
   exportStockTake: (
     stockTakeId: number,
-    statusFilter?: 'all' | 'matched' | 'missing',
+    statusFilter?: 'all' | 'matched' | 'missing' | 'mine',
     search?: string,
   ) => Promise<{ savedPath: string; count: number } | null>;
 
@@ -169,6 +173,8 @@ const api: ElectronAPI = {
   getLanStatus: () => ipcRenderer.invoke('server:status'),
   toggleLanServer: (enabled) => ipcRenderer.invoke('server:toggleLan', enabled),
   scanLanHosts: () => ipcRenderer.invoke('server:scanHosts'),
+  getFirewallStatus: () => ipcRenderer.invoke('server:firewallStatus'),
+  repairFirewall: () => ipcRenderer.invoke('server:repairFirewall'),
   pingHost: (url) => ipcRenderer.invoke('server:pingHost', url),
   openExternalUrl: (url) => ipcRenderer.invoke('app:openExternal', url),
   onDataChanged: (cb) => {
@@ -242,6 +248,7 @@ const api: ElectronAPI = {
   createStockTake: (uploadedFileId, title) =>
     ipcRenderer.invoke('stocktake:create', uploadedFileId, title),
   closeStockTake: (stockTakeId) => ipcRenderer.invoke('stocktake:close', stockTakeId),
+  reopenStockTake: (stockTakeId) => ipcRenderer.invoke('stocktake:reopen', stockTakeId),
   scanStockTakeBarcode: (stockTakeId, barcode) =>
     ipcRenderer.invoke('stocktake:scan', stockTakeId, barcode),
   listStockTakeScans: (stockTakeId, limit) =>

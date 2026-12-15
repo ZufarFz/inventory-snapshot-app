@@ -113,6 +113,13 @@ export class MainAppContext {
           void this.syncLanServerState();
         },
         getAppVersion: () => app.getVersion(),
+        onProgress: (event) => this.sendProgressToRenderer(event),
+        onDataChanged: (scope) =>
+          this.sendDataChangedToRenderer({
+            type: 'data:changed',
+            scope,
+            timestamp: new Date().toISOString(),
+          }),
       });
     }
 
