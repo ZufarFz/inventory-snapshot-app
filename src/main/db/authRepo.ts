@@ -19,7 +19,9 @@ export function verifyUserCredentials(
   password: string,
 ): { id: number; username: string; role: UserRole } | null {
   const row = db
-    .prepare('SELECT id, username, password_hash, password_salt, role FROM users WHERE username = ?')
+    .prepare(
+      'SELECT id, username, password_hash, password_salt, role FROM users WHERE UPPER(TRIM(username)) = UPPER(TRIM(?))',
+    )
     .get(username.trim()) as unknown as
     | { id: number; username: string; password_hash: string; password_salt: string; role: UserRole }
     | undefined;
@@ -69,6 +71,13 @@ export function changeAdminPassword(
     throw new Error('Username baru wajib diisi dan password minimal 4 karakter.');
   }
 
+  const conflict = db
+    .prepare('SELECT id FROM users WHERE UPPER(TRIM(username)) = UPPER(TRIM(?)) AND id != ?')
+    .get(cleanUser, matchedAdmin.id) as { id: number } | undefined;
+  if (conflict) {
+    throw new Error(`Username "${cleanUser}" sudah digunakan.`);
+  }
+
   const nextSalt = crypto.randomBytes(16).toString('hex');
   const nextHash = hashPassword(newPassword, nextSalt);
   const nowIso = new Date().toISOString();
@@ -99,6 +108,13 @@ export function createUser(
   }
   if (role !== 'admin' && role !== 'operator') {
     throw new Error('Role tidak valid.');
+  }
+
+  const existing = db
+    .prepare('SELECT id FROM users WHERE UPPER(TRIM(username)) = UPPER(TRIM(?))')
+    .get(cleanUser) as { id: number } | undefined;
+  if (existing) {
+    throw new Error(`Username "${cleanUser}" sudah digunakan.`);
   }
 
   const salt = crypto.randomBytes(16).toString('hex');

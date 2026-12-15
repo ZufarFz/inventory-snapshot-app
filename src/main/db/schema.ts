@@ -96,6 +96,8 @@ export function initializeDatabaseSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
+    CREATE INDEX IF NOT EXISTS idx_users_upper_username ON users(UPPER(TRIM(username)));
+
     CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

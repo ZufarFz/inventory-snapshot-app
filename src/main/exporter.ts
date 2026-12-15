@@ -84,6 +84,14 @@ export function exportComparisonToBuffer(
   return XLSX.write(workbook, { type: 'buffer', bookType: format }) as Buffer;
 }
 
+function formatExportTimestamp(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function buildStockTakeWorkbook(rows: StockTakeExportRow[]): XLSX.WorkBook {
   const data = rows.map((r) => {
     const out: Record<string, string | number | null> = {};
@@ -91,7 +99,7 @@ function buildStockTakeWorkbook(rows: StockTakeExportRow[]): XLSX.WorkBook {
       out[col] = r[col] ?? null;
     }
     out['Di-scan Oleh'] = r.scanned_by ?? '';
-    out['Waktu Scan'] = r.scanned_at ?? '';
+    out['Waktu Scan'] = formatExportTimestamp(r.scanned_at);
     return out;
   });
 

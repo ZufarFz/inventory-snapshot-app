@@ -201,7 +201,13 @@ describe('POS Report, Multi-User Auth, Bootstrap & LAN Security', () => {
 
     const opLogin = loginWithCredentials(db, 'kasir_cabang', 'kasir123', '192.168.1.50');
     expect(opLogin.user.role).toBe('operator');
+    const opLoginUpper = loginWithCredentials(db, 'KASIR_CABANG', 'kasir123', '192.168.1.50');
+    expect(opLoginUpper.user.username).toBe('kasir_cabang');
+    const opLoginMixed = loginWithCredentials(db, '  Kasir_Cabang  ', 'kasir123', '192.168.1.50');
+    expect(opLoginMixed.user.username).toBe('kasir_cabang');
+    expect(() => loginWithCredentials(db, 'kasir_cabang', 'Kasir123', '192.168.1.50')).toThrow();
     expect(() => loginWithCredentials(db, 'kasir_cabang', 'salah', '192.168.1.50')).toThrow();
+    expect(() => createUserAccount(db, 'KASIR_CABANG', 'pass1234', 'operator')).toThrow();
 
     resetUserPassword(db, op.id, 'kasir999', {
       userId: adminLogin.user.id,
