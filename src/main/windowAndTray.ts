@@ -7,27 +7,36 @@ import { executeManualBackup } from './services/backupService';
 const FALLBACK_TRAY_ICON_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAH0lEQVQ4T2NkYPj/n4EBCxg1gBQw6gYqGHUDFQw1AwC2vQIRsX9V2QAAAABJRU5ErkJggg==';
 
-function resolveAppIcon(): Electron.NativeImage | undefined {
+function resolveAppIconPath(): string | undefined {
   const candidates = app.isPackaged
-    ? [path.join(__dirname, '..', '..', 'dist', 'icon.png')]
+    ? [
+        path.join(__dirname, '..', '..', 'dist', 'icon.ico'),
+        path.join(__dirname, '..', '..', 'dist', 'icon.png'),
+      ]
     : [
+        path.join(__dirname, '..', '..', 'public', 'icon.ico'),
         path.join(__dirname, '..', '..', 'public', 'icon.png'),
+        path.join(__dirname, '..', '..', 'dist', 'icon.ico'),
         path.join(__dirname, '..', '..', 'dist', 'icon.png'),
       ];
 
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
-      const img = nativeImage.createFromPath(candidate);
-      if (!img.isEmpty()) {
-        return img;
-      }
+      return candidate;
     }
   }
   return undefined;
 }
 
+function resolveAppIcon(): Electron.NativeImage | undefined {
+  const iconPath = resolveAppIconPath();
+  if (!iconPath) return undefined;
+  const img = nativeImage.createFromPath(iconPath);
+  return img.isEmpty() ? undefined : img;
+}
+
 export function createMainWindow(ctx: MainAppContext): void {
-  const appIcon = resolveAppIcon();
+  const appIcon = resolveAppIconPath() ?? resolveAppIcon();
   const win = new BrowserWindow({
     width: 1360,
     height: 860,
@@ -70,10 +79,8 @@ export function createMainWindow(ctx: MainAppContext): void {
 
 export function setupSystemTray(ctx: MainAppContext): void {
   if (ctx.tray) return;
-  const appIcon = resolveAppIcon();
-  const icon = appIcon
-    ? appIcon.resize({ width: 32, height: 32 })
-    : nativeImage.createFromDataURL(FALLBACK_TRAY_ICON_URL);
+  const iconPath = resolveAppIconPath();
+  const icon = iconPath ?? nativeImage.createFromDataURL(FALLBACK_TRAY_ICON_URL);
   const tray = new Tray(icon);
   ctx.tray = tray;
   tray.setToolTip('Inventory Report (Background Service)');

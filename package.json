@@ -1,6 +1,6 @@
 {
   "name": "snapshot-stok-harian",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Inventory Report - Aplikasi Native Pencatat Snapshot Stok Harian (SQLite Lokal)",
   "main": "dist-electron/main/main.js",
   "scripts": {
@@ -9,9 +9,9 @@
     "dev:electron": "tsc -p tsconfig.electron.json && concurrently -k \"vite --port 5173\" \"wait-on http://localhost:5173 && electron .\"",
     "build:renderer": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
-    "build": "npm run build:renderer && npm run build:electron",
+    "build": "npm run sync:icon && npm run build:renderer && npm run build:electron",
     "sync:icon": "node scripts/sync-icon.mjs",
-    "dist": "npm run sync:icon && npm run build && electron-builder --win",
+    "dist": "npm run build && electron-builder --win",
     "build:online-installer": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe /nologo /target:winexe /out:\"release\\Inventory Report Online Installer.exe\" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll installer\\OnlineInstaller.cs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "lint": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
@@ -40,6 +40,7 @@
       ]
     },
     "nsis": {
+      "artifactName": "Inventory.Report.Setup.${version}.${ext}",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "oneClick": false,
